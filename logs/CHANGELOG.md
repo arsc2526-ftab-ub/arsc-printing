@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 - Verified ARSC member identity, account-scoped order history, direct job enqueue with payment still pending, and isolated staging E2E coverage. Guest proof/payment/operator approval gate is preserved.
 - Namespaced production preflight and guarded rollback SQL for the member feature and fresh Printing namespace.
+- Production role-mapping draft for the requested student-email population, plus an evidence-based finalization plan and encrypted-snapshot restore gate.
 
 ### Fixed
 - Hitung tarif dari jumlah lembar per salinan dan tampilkan pratinjau PDF otomatis setelah orientasi. Benahi navigasi admin, CTA beranda, kontak WhatsApp, dan tombol QRIS.

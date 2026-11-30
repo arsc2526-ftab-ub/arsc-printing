@@ -1,5 +1,14 @@
 # Decision Log (Architecture Decision Records)
 
+### [DEC-027] Printing production student-domain role mapping and recovery gate
+- **Date**: 2026-11-30
+- **Status**: Role SQL drafted; production database unchanged. Snapshot created; full isolated restore pending.
+- **Context**: Owner explicitly requested one named student account as Printing operator and all other `@student.ub.ac.id` accounts as ARSC members. Aggregate production inventory has 30 matching accounts (27 confirmed), with one confirmed exact-match operator target. Production is a shared Supabase project with other ARSC applications.
+- **Decision**: Use only namespaced `arsc_printing.user_roles` and `arsc_printing.member_memberships`; include a guarded manual SQL draft with a fixed reviewed inventory count and rollback. Keep Auth confirmation as a sign-in gate. Require encrypted full DB + Storage snapshot and isolated restore proof before production role/schema mutation. Preserve existing shared roles, buckets, and policies.
+- **Rationale**: User requested domain-wide membership, while exact count guard prevents applying against drift; schema-scoped changes avoid privilege coupling. Backup correctness requires a successful restore, not only a readable archive.
+- **Affected components**: `docs/sql/202611300003_production_student_role_mapping.sql`, rollback, finalization plan and handoff.
+- **Evidence boundary**: Query returned aggregate counts only; no email/UUID list exported. Snapshot integrity checks pass, but Docker service could not be started, so full restore is unverified. No production SQL or role write occurred.
+
 ### [DEC-026] Isolated verified-member direct queue policy
 - **Date**: 2026-11-30
 - **Status**: Implemented locally and applied to isolated staging; production pending separate approval.

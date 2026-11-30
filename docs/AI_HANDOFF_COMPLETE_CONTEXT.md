@@ -1,6 +1,6 @@
 ---
-status: active-development-pre-production
-last_verified: 2026-11-26
+status: production-code-deployed-database-pending
+last_verified: 2026-11-30
 active_branch: feat/redesign-v2
 audience: maintainers-operators-and-ai
 sensitivity: restricted-file-processing
@@ -12,10 +12,13 @@ sensitivity: restricted-file-processing
 
 **ARSC Printing** is the campus document printing web service operated by **Agritech Research and Study Club (ARSC)**, **Fakultas Teknologi Agroindustri dan Biosistem (FTAB), Universitas Brawijaya** (`Sekretariat ARSC Gedung A FTAB UB`).
 
-- **Active branch vs legacy `main`**:
-  - All active engineering work from November 2026 (hardened upload/order APIs, SQL migrations `202611180001..0003`, crash-resilient local print worker, Material 3 Expressive academic-blue UI, motion spec, YAGNI audit, Vercel readiness documentation, and final E2E audit) lives on **`feat/redesign-v2`** (base commit `8cca678` prior to this handoff).
-  - Branch `main` (`28845fc`, 2026-09-16) still holds the **legacy MVP**. It has **NOT** been merged into, and the redesigned system is **NOT** deployed to Vercel production yet.
-  - The portfolio superproject (`E:\managed-projects-handoff`) pins `ARSC/arsc-printing` at `28845fc`. Do **not** merge to `main` or advance superproject submodule pointers without explicit user approval.
+- **Release state (2026-11-30)**:
+  - The revised app (member login/history, direct queue for verified members, guest payment approval, worker/API/UI hardening) is committed on `feat/redesign-v2` at `a2a3f32` and merged to `main` by release commit `b566661`.
+  - Vero reports a Ready Production deployment from `main` at `https://arsc-printing.vercel.app`; HTTP route checks pass, but `/api/queue` is **503** because the production `arsc_printing` schema and roles are not yet provisioned. Treat the Vercel deployment statement as an operator report; verify live state before relying on it.
+  - Production schema/role SQL has **not** been applied. The Production Supabase schema was absent at the last read-only preflight. Never use `supabase db push`; manual SQL needs the full backup restore gate and fresh collision preflight.
+  - Owner requested the exact operator account plus all `@student.ub.ac.id` accounts as Printing members. Aggregate read-only inventory on 2026-11-30: 30 domain accounts, 27 confirmed; operator target exists and is confirmed. Role assignment SQL is in `docs/sql/202611300003_production_student_role_mapping.sql`; not applied.
+  - A full logical DB/role-metadata and Storage snapshot was created at `E:\OpenBot\Backups\arsc-production-20261130T061759Z\`, encrypted with a Vault key. Decryption/archive/object checksums passed (77 table-data entries; 42 Storage objects, 19,905,722 bytes). Isolated full restore has **not** passed; Docker Desktop could not be started with this Windows account. Snapshot is not yet an accepted recovery point until restore testing succeeds.
+  - The printer is intentionally powered off per owner, so physical worker acceptance waits until they turn it on and request a controlled paper test.
 - **Confirmed public business & product facts** (from `src/lib/copy.ts`, `docs/COPY_MANIFEST.json`, and `src/lib/storage.ts`):
   - **Tariffs (server-computed via `computePrice` in `src/lib/storage.ts`)**: Black & White (`bw`) **Rp 500/halaman**; Color (`color`) **Rp 750/halaman**.
   - **Paper & print options**: `A4` and `F4`; `layout` (`1-up`, `2-up`, `4-up`); `scale_mode` (`fit`, `fill`, `100`); `orientation` (`portrait`, `landscape`); `user_note` (max 500 chars).

@@ -1,3 +1,11 @@
+### [2026-11-30 WIB] [Reno / Production snapshot, account mapping, and release state]
+- **Tujuan**: Menindaklanjuti izin owner untuk menyiapkan snapshot riil, pemetaan anggota mahasiswa, dan finalisasi rilis Printing.
+- **Evidence akun**: Query agregat read-only production `auth.users` menemukan 30 email domain `@student.ub.ac.id` (27 confirmed); akun target operator ada satu dan confirmed. Daftar email/UUID tidak diekspor ke log.
+- **Snapshot**: PostgreSQL 17.6 full custom dump + globals role metadata (tanpa password role) serta 42 objek Storage (19,905,722 bytes) disimpan terenkripsi di `E:\OpenBot\Backups\arsc-production-20261130T061759Z\`. Decrypt test, `pg_restore --list` (77 TABLE DATA entries), ZIP test, 42 checksum object, SHA-256 dan HMAC diverifikasi. Manifest mencatat retention owner masih perlu diputuskan.
+- **Role mapping**: Tambah draft SQL manual idempotent dan rollback ber-guard untuk 1 operator + 29 anggota domain; tidak dijalankan karena restore isolated belum lulus. SQL menolak bila inventory berubah dari reviewed count.
+- **Git/deploy**: Remote branch `feat/redesign-v2` sudah berisi release commit `a2a3f32`; `main` sudah menggabungkan ke `b566661` (diverifikasi lewat remote refs). Vero melaporkan Production deployment Ready dan `/api/queue` masih 503; DB belum dimigrasi.
+- **Batas/stop gate**: Snapshot belum dianggap recovery point yang diterima sebelum full restore test. Docker Desktop service stopped dan akses memulainya ditolak untuk sesi Windows ini; tidak ada migrasi atau role write di production. Printer sengaja dimatikan owner; tidak ada job fisik dikirim. Tidak ada env/secret masuk log.
+
 ### [2026-11-30 12:22 WIB] [Reno / Staging anggota ARSC + audit produksi]
 - **Tujuan**: Menautkan akun anggota terverifikasi ke order, mengantrekan order anggota tanpa menunggu pembayaran/operator, mempertahankan gate tamu, dan menyiapkan bukti staging serta preflight produksi.
 - **Aksi**: Tambah route riwayat anggota dan pemeriksaan owner/auth, SQL namespaced untuk keanggotaan/queue/payment/delivery, rollback ber-guard, serta E2E staging. Terapkan dua SQL additive ke `arsc-test`; buat akun operator dan anggota sintetis; simpan kredensial ber-password terenkripsi DPAPI di `E:\OpenBot\Shared`. Audit catalog produksi hanya-baca; tidak mengubah file UI.

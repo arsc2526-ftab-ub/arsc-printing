@@ -6,6 +6,9 @@ Tanggal evidence: 2026-11-30 (WIB). Ini rencana/runbook, bukan persetujuan eksek
 
 - **Production Supabase**: project `arsc` (`jyznguhencjwtzupxjjk`) berstatus `ACTIVE_HEALTHY` saat read-only audit. `arsc_printing` belum ada; tabel Printing lama `public.orders`, `public.print_jobs`, `public.print_workers` tidak ada. `public.user_roles` dan `public.is_admin()` sudah dipakai bersama. Bucket `documents` ada dan `public=true`; 15 policy `storage.objects` melayani beberapa aplikasi.
 - **Batas audit**: audit hanya membaca metadata/catalog. Tidak membaca daftar Auth users, email, tabel/row bisnis, isi Storage, backup provider, PITR/WAL, atau Vercel Production config. Jadi daftar akun, ownership, dan keberadaan backup yang bisa dipulihkan belum diketahui.
+- **Inventory identitas minimal (2026-11-30)**: query agregat read-only `auth.users` menemukan 30 akun dengan email domain `@student.ub.ac.id`, 27 email confirmed; exact-match `adesur@student.ub.ac.id` ada satu akun. Email/UUID lain tidak disalin ke log. User menyetujui seluruh 30 email domain untuk membership Printing; tiga akun yang belum confirmed akan tetap tidak bisa login sampai verifikasi Auth selesai.
+- **Snapshot saat ini (2026-11-30)**: dibuat di `E:\OpenBot\Backups\arsc-production-20261130T061759Z\`. Terdiri dari custom-format full-database dump, globals/role metadata tanpa password role, dan Storage archive untuk 42 object (19,905,722 bytes); seluruh artefak dienkripsi AES-256-CBC/PBKDF2 dengan key Vault terpisah, manifest memiliki SHA-256 + HMAC. Uji dekripsi, `pg_restore --list` (77 table-data entries), uji ZIP, dan checksum ukuran/SHA semua 42 object lulus. **Belum full restore-tested**, jadi backup belum memenuhi acceptance gate.
+- **Restore blocker**: Docker Desktop service saat ini stopped; start ditolak Windows (`Cannot open service`). Belum ada lingkungan Supabase-compatible isolated untuk restore penuh. Jangan lanjut perubahan Production sebelum operator menyalakan/menyediakan runtime restore yang terisolasi dan restore/check counts lulus.
 - **Staging/app**: catatan closeout 2026-11-30 menyebut fitur lulus staging dan Vercel Preview. Belum ada production schema, deployment, worker registration, atau cetak fisik untuk fitur ini. Printer sedang dimatikan oleh operator; ini menghentikan uji fisik sampai dinyalakan, bukan penyebab mengubah hasil audit.
 - **Git**: perubahan `feat/redesign-v2` belum di-commit/push. Release perlu artifact/SHA yang disetujui.
 
@@ -63,7 +66,7 @@ Urutan draft:
 1. `202611260001_cloud_printing_namespace_bootstrap.sql` — schema dan bucket Storage Printing.
 2. `202611300001_member_direct_print.sql` — membership dan enqueue anggota.
 3. `202611300002_member_admin_deliver.sql` — aksi delivery operator.
-4. SQL role mapping terpisah, hanya setelah Gate 3.
+4. `202611300003_production_student_role_mapping.sql` — exact inventory guard untuk 1 operator + 29 akun mahasiswa; rollback counterpart tersedia.
 
 Verifikasi banner project ref di Supabase SQL Editor sebelum tiap stage. **Jangan `supabase db push`**. Jangan ubah `public.user_roles`, `public.is_admin()`, `documents` atau policy `storage.objects` bersama. Expose `arsc_printing` di Data API bila diperlukan oleh runtime, lalu verifikasi RLS/grants. Catat hasil setiap tahap.
 
@@ -82,6 +85,6 @@ Verifikasi banner project ref di Supabase SQL Editor sebelum tiap stage. **Janga
 
 ## Fakta dan hal yang belum terbukti
 
-**Terverifikasi**: project/ref/status dan metadata catalog pada 2026-11-30; `arsc_printing` absent saat itu; shared role/helper dan public `documents` bucket ada; staging/Preview lulus menurut closeout; operator melaporkan printer sedang dimatikan.
+**Terverifikasi**: project/ref/status dan metadata catalog pada 2026-11-30; `arsc_printing` absent saat itu; shared role/helper dan public `documents` bucket ada; query agregat domain Auth (30 akun, 27 confirmed, target exact-match tunggal); encrypted database/role metadata + 42-object Storage snapshot dibuat dan integritas dasar lulus; staging/Preview lulus menurut closeout; operator melaporkan printer sedang dimatikan.
 
-**Belum diverifikasi/tidak dilakukan**: daftar akun production dan UUID; keanggotaan tiap akun; full backup snapshot dan Storage archive; restore test; role mapping SQL; Production env/deploy; cetak fisik fitur ini; approval mutasi. Jangan klaim fitur live sebelum Gate 5 dan closeout.
+**Belum diverifikasi/tidak dilakukan**: full restore test; keanggotaan selain domain yang disetujui; role mapping SQL; Production env/deploy; cetak fisik fitur ini; post-deploy production smoke. Jangan klaim backup accepted sebelum restore lulus atau fitur live sebelum Gate 5 dan closeout.
