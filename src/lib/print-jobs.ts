@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import {JobError,localDb,readJson,json,jobFailure,workerAuth,adminAuth,sha256} from './api-security'
+import {JobError,localDb,readJson,json,jobFailure,workerAuth,adminAuth,sha256,storageBucket} from './api-security'
 export {JobError,localDb,readJson,json,jobFailure,workerAuth,adminAuth,sha256} from './api-security'
 import { z } from 'zod'
 import type { JobStatus, JobEventType } from '../types/print-job'
@@ -31,7 +31,7 @@ const eventSchema = z.object({
   eventId: z.string().uuid(), type: z.enum(['heartbeat','submission_started','submitted','backend_completed','failed','uncertain']),
   version: z.number().int().nonnegative(), generation: z.number().int().positive(),
   claimToken: z.string().regex(/^[a-f0-9]{64}$/), backendJobId: safeId.optional(), backendInstanceId: safeId.optional(),
-  errorCode: z.enum(['FILE_INVALID','DOWNLOAD_FAILED','BACKEND_REJECTED','BACKEND_FAILED','SUBMIT_UNKNOWN','WORKER_RESTART']).optional(),
+  errorCode: z.enum(['FILE_INVALID','DOWNLOAD_FAILED','BACKEND_REJECTED','BACKEND_FAILED','SUBMIT_UNKNOWN','WORKER_RESTART','PAPER_OUT']).optional(),
 }).strict().superRefine((v, ctx) => {
   if (v.type === 'submitted' && (!v.backendJobId || !v.backendInstanceId)) ctx.addIssue({code:'custom', message:'receipt required'})
   if (['failed','uncertain'].includes(v.type) && !v.errorCode) ctx.addIssue({code:'custom',message:'error code required'})
@@ -43,7 +43,7 @@ export function validateEvent(input: unknown) {
 }
 const rpcErrors: Record<string,number> = {NOT_FOUND:404,FORBIDDEN:403,INVALID_INPUT:400,DOCUMENT_DELETED:410,
   STALE_VERSION:409,STALE_CLAIM:409,INVALID_TRANSITION:409,IDEMPOTENCY_CONFLICT:409,PAYMENT_NOT_VERIFIED:409,
-  DOCUMENT_NOT_READY:409,LEGACY_REVIEW_REQUIRED:409}
+  DOCUMENT_NOT_READY:409,LEGACY_REVIEW_REQUIRED:409,NO_WORKER:503}
 export async function rpc(db: ReturnType<typeof localDb>, name: string, args: Record<string, unknown>) {
   const {data,error} = await db.rpc(name,args)
   if (error) { const code = Object.keys(rpcErrors).find(k => error.message === k); throw new JobError(code ?? 'INTERNAL_ERROR',code ? rpcErrors[code] : 500) }
@@ -72,7 +72,7 @@ export async function jobDocument(request: Request, id: string) {
   const generation = Number(request.headers.get('x-lease-generation'))
   if (!z.string().uuid().safeParse(id).success || !/^[a-f0-9]{64}$/.test(token) || !Number.isInteger(generation) || generation < 1) throw new JobError('INVALID_INPUT',400)
   const document = await rpc(db,'print_job_document',{p_worker:worker.id,p_job:id,p_generation:generation,p_token_hash:sha256(token)})
-  const {data,error} = await db.storage.from('documents').createSignedUrl(document.path,60)
+  const {data,error} = await db.storage.from(storageBucket).createSignedUrl(document.path,60)
   if (error || !data) throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
   return json({url:data.signedUrl,expiresIn:60,sha256:document.sha256,size:document.size})
 }
@@ -83,5 +83,15 @@ export async function adminAction(request: Request, id: string) {
     resolution:z.literal('backend_completed').optional(),reasonCode:z.literal('OPERATOR_VERIFIED').optional(),backendJobId:safeId.optional(),
     acknowledgeDuplicateRisk:z.boolean().optional()}).strict().safeParse(await readJson(request))
   if (!z.string().uuid().safeParse(id).success || !parsed.success) throw new JobError('INVALID_INPUT',400)
+  if(['verify_payment','reject_payment','deliver'].includes(parsed.data.action)){
+    const {data:order,error}=await db.from('orders').select('member_id,member_auto_print').eq('id',id).maybeSingle()
+    if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
+    if(order?.member_id&&order.member_auto_print&&parsed.data.action==='deliver'){
+      return json(await rpc(db,'member_admin_deliver_action',{p_admin:user.id,p_order:id,p_expected:parsed.data.expectedVersion}))
+    }
+    if(order?.member_id&&order.member_auto_print){
+      return json(await rpc(db,'member_admin_payment_action',{p_admin:user.id,p_order:id,p_action:parsed.data.action,p_expected:parsed.data.expectedVersion}))
+    }
+  }
   return json(await rpc(db,'admin_print_action',{p_admin:user.id,p_order:id,p_action:parsed.data}))
 }

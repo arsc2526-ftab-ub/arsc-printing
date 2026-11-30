@@ -1,14 +1,28 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import OrderSuccessClient from '@/components/OrderSuccessClient';
 import { MagnifyingGlassDuotone, WarningCircleDuotone } from '@/components/icons';
 import { COPY_PAGES, COPY_UI } from '@/lib/copy';
 import { M3Pressable } from '@/components/m3';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
 
 export default function TrackPage() {
   const [value, setValue] = useState('');
   const [id, setId] = useState('');
+  useEffect(() => {
+    const initial = new URLSearchParams(window.location.search).get('id');
+    if (initial) { setValue(initial); setId(initial); }
+  }, []);
+  const [memberSignedIn, setMemberSignedIn] = useState(false);
+  useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return;
+    const client = createClient();
+    void client.auth.getSession().then(({data}) => setMemberSignedIn(Boolean(data.session)));
+    const {data:{subscription}} = client.auth.onAuthStateChange((_event, session) => setMemberSignedIn(Boolean(session)));
+    return () => subscription.unsubscribe();
+  }, []);
 
   return (
     <div className="max-w-[720px] mx-auto px-4 md:px-0 pt-6 md:pt-12 pb-12 space-y-space6">
@@ -19,6 +33,11 @@ export default function TrackPage() {
         <p className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] mt-space2">
           {COPY_PAGES.track.text002}
         </p>
+      </div>
+
+      <div className="p-space4 rounded-l bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-bodyMedium flex flex-wrap justify-between items-center gap-space3">
+        <p>{memberSignedIn ? 'Anda masuk sebagai anggota ARSC. Pesanan anggota langsung masuk antrean cetak; pembayaran tetap dicatat untuk verifikasi operator.' : 'Anggota ARSC dapat masuk untuk melihat riwayat dan status semua pesanan miliknya.'}</p>
+        {!memberSignedIn && <Link href="/member" className="font-semibold underline">Masuk anggota</Link>}
       </div>
 
       <form
@@ -61,12 +80,6 @@ export default function TrackPage() {
 
       {!id && (
         <div className="p-space4 rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] flex flex-wrap items-center gap-x-4 gap-y-2 text-bodySmall">
-          <a
-            href={COPY_UI.contactTel}
-            className="text-[var(--md-sys-color-primary)] font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--md-sys-color-primary)]"
-          >
-            {COPY_UI.contactLabel}
-          </a>
           <a
             href={COPY_UI.contactWhatsapp}
             target="_blank"

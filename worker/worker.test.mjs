@@ -108,7 +108,7 @@ test('1. Normal execution path completes backend_completed with receipt', async 
     [`GET /api/worker/jobs/${jobId}/document`]: (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
-        url: `http://127.0.0.1:${storageDownloadPort}/storage/v1/object/signed/test.pdf`,
+        url: 'http://localhost:18480/storage/v1/object/signed/test.pdf?token=synthetic',
         expiresIn: 60,
         sha256: VALID_PDF_HASH,
         size: VALID_PDF.length
@@ -133,6 +133,9 @@ test('1. Normal execution path completes backend_completed with receipt', async 
     const printer = new FakePrinterAdapter({ receiptsDir: env.receiptsDir });
     const worker = new PrintWorker({
       apiBaseUrl: mock.baseUrl,
+      allowedOrigins: [`http://127.0.0.1:${storageDownloadPort}`],
+      signedStorageOrigin: 'http://localhost:18480',
+      storageOrigin: `http://127.0.0.1:${storageDownloadPort}`,
       stateDir: env.stateDir,
       tempDir: env.tempDir,
       printer
@@ -249,6 +252,7 @@ test('3. Dropped ACK after submit leads to needs_reconciliation, not a resubmit'
     const printer = new FakePrinterAdapter({ receiptsDir: env.receiptsDir });
     const worker = new PrintWorker({
       apiBaseUrl: mock.baseUrl,
+      allowedOrigins: [`http://127.0.0.1:${storagePort}`],
       stateDir: env.stateDir,
       tempDir: env.tempDir,
       printer,
@@ -377,6 +381,7 @@ test('5. Corrupt, oversized file, and hash mismatch are rejected', async () => {
     const printer = new FakePrinterAdapter({ receiptsDir: env.receiptsDir });
     const worker = new PrintWorker({
       apiBaseUrl: mock.baseUrl,
+      allowedOrigins: [`http://127.0.0.1:${storagePort}`],
       stateDir: env.stateDir,
       tempDir: env.tempDir,
       printer,
@@ -497,6 +502,7 @@ test('7. Callback failure after fake submit triggers needs_reconciliation', asyn
     const printer = new FakePrinterAdapter({ receiptsDir: env.receiptsDir });
     const worker = new PrintWorker({
       apiBaseUrl: mock.baseUrl,
+      allowedOrigins: [`http://127.0.0.1:${storagePort}`],
       stateDir: env.stateDir,
       tempDir: env.tempDir,
       printer,

@@ -2,7 +2,7 @@
 import { Analytics } from '@vercel/analytics/next'
 import { Bricolage_Grotesque, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google'
 import { Providers } from './providers'
-import { TopAppBar, PublicNavBar, CreateOrderFab, Footer } from '@/components/shell'
+import { TopAppBar, PublicNavBar, Footer } from '@/components/shell'
 import './globals.css'
 
 const fontDisplay = Bricolage_Grotesque({
@@ -64,11 +64,10 @@ export default function RootLayout({
           <main id="main-content" className="flex-1 pb-[calc(104px+env(safe-area-inset-bottom))] md:pb-0">
             {children}
           </main>
-          <CreateOrderFab />
           <PublicNavBar />
           <Footer />
         </Providers>
-        <Analytics />
+        {process.env.NODE_ENV === 'production' && <Analytics />}
       </body>
     </html>
   )

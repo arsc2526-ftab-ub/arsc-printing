@@ -12,9 +12,14 @@ import {
   WarningCircleDuotone,
   ArrowClockwiseDuotone,
 } from '@/components/icons';
+import { ORDER_PAPER_OPTIONS } from '@/lib/order-paper';
 import { COPY_PAGES, COPY_UI, COPY_LOADING, COPY_VALIDATION } from '@/lib/copy';
 import { m3Transition, m3Transitions } from '@/lib/motion';
 import { M3Pressable, getM3LayerVars, M3StateLayer, CountUp } from '@/components/m3';
+import { countPrintSheets, printSheetRate, type PrintLayout } from '@/lib/print-pricing';
+import LivePDFPreview from '@/components/LivePDFPreview';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
 
 async function countPdfPagesSafe(file: File): Promise<number> {
   if (file.size > 10 * 1024 * 1024) {
@@ -47,13 +52,21 @@ export default function OrderPage() {
   const [draft, setDraft] = React.useState<{ id: string; csrfToken?: string } | null>(null);
   const [docAcked, setDocAcked] = React.useState(false);
   const [idempotencyKey] = React.useState(() => crypto.randomUUID());
+  const [memberEmail, setMemberEmail] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return;
+    const client = createClient();
+    void client.auth.getSession().then(({data}) => setMemberEmail(data.session?.user.email ?? null));
+    const {data:{subscription}} = client.auth.onAuthStateChange((_event, session) => setMemberEmail(session?.user.email ?? null));
+    return () => subscription.unsubscribe();
+  }, []);
 
   // Step 1 fields
   const [customerName, setCustomerName] = React.useState('');
   const [contact, setContact] = React.useState('');
   const [copies, setCopies] = React.useState<number>(1);
   const [colorMode, setColorMode] = React.useState<'bw' | 'color'>('bw');
-  const [paperSize, setPaperSize] = React.useState<'A4' | 'F4'>('A4');
+  const [paperSize, setPaperSize] = React.useState<'A4'>('A4');
   const [pagesPerSheet, setPagesPerSheet] = React.useState<1 | 2 | 4>(1);
   const [orientation, setOrientation] = React.useState<'portrait' | 'landscape'>('portrait');
   const [notes, setNotes] = React.useState('');
@@ -81,9 +94,10 @@ export default function OrderPage() {
     };
   }, [pdfUrl]);
 
-  const unitRate = colorMode === 'color' ? 750 : 500;
-  const estimatedTotal =
-    pageCount !== null ? pageCount * unitRate * Math.max(1, copies) : null;
+  const layout: PrintLayout = `${pagesPerSheet}-up`;
+  const unitRate = printSheetRate(colorMode);
+  const sheets = pageCount === null ? null : countPrintSheets(pageCount, Math.max(1, copies), layout);
+  const estimatedTotal = sheets === null ? null : sheets * unitRate;
 
   const handlePdfChange = async (file: File | null) => {
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
@@ -179,14 +193,15 @@ export default function OrderPage() {
 
     setBusy(true);
     try {
+      const supabase = memberEmail ? createClient() : null;
+      const { data: { session: memberSession } } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
       let currentDraft = draft;
       if (!currentDraft) {
+        const orderHeaders: Record<string,string> = { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey };
+        if (memberSession?.access_token) orderHeaders.Authorization = `Bearer ${memberSession.access_token}`;
         const res = await fetch('/api/orders', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Idempotency-Key': idempotencyKey,
-          },
+          headers: orderHeaders,
           body: JSON.stringify({
             customer_name: customerName.trim(),
             contact: contact.trim(),
@@ -206,10 +221,12 @@ export default function OrderPage() {
         currentDraft = { id: data.id, csrfToken: data.csrfToken };
         setDraft(currentDraft);
       }
-      if (!currentDraft.csrfToken) {
+      if (!currentDraft.csrfToken && !memberSession) {
         throw new Error('Gagal menyiapkan pesanan.');
       }
-      const uploadHeaders = { 'X-CSRF-Token': currentDraft.csrfToken };
+      const uploadHeaders: Record<string,string> = {};
+      if (currentDraft.csrfToken) uploadHeaders['X-CSRF-Token'] = currentDraft.csrfToken;
+      if (memberSession?.access_token) uploadHeaders.Authorization = `Bearer ${memberSession.access_token}`;
 
       if (!docAcked) {
         const docForm = new FormData();
@@ -260,6 +277,9 @@ export default function OrderPage() {
         <p className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] mt-space2">
           {COPY_PAGES.order.text002}
         </p>
+        <div className="mt-space3 p-space4 rounded-l bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-bodyMedium flex flex-wrap items-center justify-between gap-space2">
+          <p>{memberEmail ? `Masuk sebagai anggota ARSC (${memberEmail}). Pesanan anggota langsung masuk antrean cetak tanpa persetujuan operator; pembayaran tetap tercatat untuk verifikasi.` : <>Belum masuk sebagai anggota ARSC? <Link href="/member" className="font-semibold underline">Masuk untuk cetak langsung dan melihat riwayat</Link>.</>}</p>
+        </div>
 
         {/* §5 3-step Stepper */}
         <ol className="mt-space6 grid grid-cols-3 gap-space2 min-h-[72px] items-center">
@@ -464,7 +484,7 @@ export default function OrderPage() {
                 <div>
                   <span className="block text-labelLarge-emphasized mb-space2">Ukuran kertas</span>
                   <div role="radiogroup" aria-label="Ukuran kertas" className="flex h-12 rounded-full border border-[var(--md-sys-color-outline)] overflow-hidden">
-                    {(['A4', 'F4'] as const).map((sz) => {
+                    {ORDER_PAPER_OPTIONS.map((sz) => {
                       const active = paperSize === sz;
                       return (
                         <button
@@ -488,11 +508,6 @@ export default function OrderPage() {
                       );
                     })}
                   </div>
-                  {paperSize === 'F4' && (
-                    <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] mt-1">
-                      Ketersediaan ukuran F4 diperiksa petugas.
-                    </p>
-                  )}
                 </div>
 
                 {/* Segmented: Halaman per lembar */}
@@ -558,6 +573,15 @@ export default function OrderPage() {
                   </div>
                 </div>
 
+                {pdfUrl && pageCount !== null && (
+                  <LivePDFPreview
+                    key={pdfUrl}
+                    fileUrl={pdfUrl}
+                    actualPages={pageCount}
+                    sheets={sheets ?? 0}
+                  />
+                )}
+
                 <div>
                   <label htmlFor="notes" className="block text-labelLarge-emphasized mb-space2">
                     Catatan untuk petugas (opsional)
@@ -595,18 +619,18 @@ export default function OrderPage() {
               >
                 <div className="p-space4 rounded-m bg-[var(--md-sys-color-surface-container)] space-y-1">
                   <p className="text-bodyMedium font-code">
-                    {pageCount} halaman × {copies} salinan × Rp {unitRate.toLocaleString('id-ID')}
+                    {sheets} lembar × Rp {unitRate.toLocaleString('id-ID')}
                   </p>
                   <p className="text-titleMedium-emphasized">
                     Estimasi biaya: <span className="font-code text-[var(--md-sys-color-primary)]">Rp {estimatedTotal?.toLocaleString('id-ID')}</span>
                   </p>
                   <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
-                    {COPY_UI.qrisEstimate}
+                    {memberEmail ? 'Pembayaran tetap tercatat dan akan diverifikasi operator. ' : ''}{COPY_UI.qrisEstimate}
                   </p>
                 </div>
 
                 <div className="flex flex-col items-center gap-space3">
-                  <div className="p-4 bg-white rounded-m inline-block">
+                  <div className="p-space3 bg-[var(--md-sys-color-surface)] rounded-lPlus border border-[var(--md-sys-color-outline-variant)] shadow-elevation-1 inline-block">
                     <Image
                       src="/qris-arsc.jpeg"
                       alt={COPY_UI.qrisTitle}
@@ -619,7 +643,7 @@ export default function OrderPage() {
                     href="/qris-arsc.jpeg"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-labelLarge text-[var(--md-sys-color-primary)] underline min-h-[48px] inline-flex items-center"
+                    className="rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] px-space5 text-labelLarge-emphasized min-h-12 inline-flex items-center justify-center shadow-elevation-1 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     {COPY_UI.qrisOpen}
                   </a>

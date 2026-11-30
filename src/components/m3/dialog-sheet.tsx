@@ -48,9 +48,13 @@ export function M3ResponsiveDialog({
           <DialogPrimitive.Title className="text-headlineSmall-emphasized font-display text-[var(--md-sys-color-on-surface)]">
             {title}
           </DialogPrimitive.Title>
-          {description && (
+          {description ? (
             <DialogPrimitive.Description className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] mt-space2">
               {description}
+            </DialogPrimitive.Description>
+          ) : (
+            <DialogPrimitive.Description className="sr-only">
+              {title}
             </DialogPrimitive.Description>
           )}
           <div className="mt-space4">{children}</div>

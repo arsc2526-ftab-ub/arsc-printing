@@ -6,7 +6,7 @@ export function dateValue(value:string){
 }
 export function searchParams(params:URLSearchParams){
  if([...params.keys()].some(k=>!['page','pageSize','status','from','to','q'].includes(k))||[...params.keys()].some(k=>params.getAll(k).length!==1))throw new JobError('INVALID_INPUT',400)
- const parsed=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20),status:z.enum(['pending_verification','approved','delivered','cancelled']).optional(),q:z.string().trim().max(100).optional(),from:z.string().optional(),to:z.string().optional()}).safeParse(Object.fromEntries(params))
+ const parsed=z.object({page:z.coerce.number().int().min(1).max(10000).default(1),pageSize:z.coerce.number().int().min(1).max(100).default(20),status:z.enum(['pending_verification','queued','approved','delivered','cancelled']).optional(),q:z.string().trim().max(100).optional(),from:z.string().optional(),to:z.string().optional()}).safeParse(Object.fromEntries(params))
  if(!parsed.success)throw new JobError('INVALID_INPUT',400)
  const p=parsed.data;if(p.from)dateValue(p.from);if(p.to)dateValue(p.to);if(p.from&&p.to&&p.from>p.to)throw new JobError('INVALID_INPUT',400)
  return {p_page:p.page,p_size:p.pageSize,p_status:p.status??null,p_from:p.from??null,p_to:p.to??null,p_query:p.q||null}

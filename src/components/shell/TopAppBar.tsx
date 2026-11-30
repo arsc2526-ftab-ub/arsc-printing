@@ -95,8 +95,8 @@ export function TopAppBar() {
           </M3Pressable>
 
           <Link
-            href="/admin"
-            aria-label="Menu petugas"
+            href="/member"
+            aria-label="Akun anggota ARSC"
             className="w-12 h-12 rounded-full flex items-center justify-center text-[var(--md-sys-color-on-surface)] hover:bg-[var(--md-sys-color-on-surface)]/8"
           >
             <UserCircleDuotone className="w-6 h-6" aria-hidden="true" />

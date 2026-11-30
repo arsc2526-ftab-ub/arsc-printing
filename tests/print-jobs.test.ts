@@ -1,6 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { transition, expiryStatus, assertFence, validateEvent, JobError, localDb, readJson, jobFailure, workerAuth } from '../src/lib/print-jobs'
+import { localUrl } from '../src/lib/supabase/service'
+
+test('hosted backend accepts only the configured HTTPS project', () => {
+  const names = ['ARSC_LOCAL_MODE', 'ARSC_SUPABASE_PROJECT_REF', 'ARSC_LOCAL_SUPABASE_URL', 'ARSC_DB_SCHEMA', 'ARSC_STORAGE_BUCKET'] as const
+  const previous = names.map(name => process.env[name])
+  try {
+    delete process.env.ARSC_LOCAL_MODE
+    process.env.ARSC_SUPABASE_PROJECT_REF = 'hibojpijrkzgyqdxkuoe'
+    process.env.ARSC_LOCAL_SUPABASE_URL = 'https://hibojpijrkzgyqdxkuoe.supabase.co'
+    process.env.ARSC_DB_SCHEMA = 'arsc_printing'
+    process.env.ARSC_STORAGE_BUCKET = 'arsc_printing_documents'
+    assert.equal(localUrl(), 'https://hibojpijrkzgyqdxkuoe.supabase.co')
+    process.env.ARSC_LOCAL_SUPABASE_URL = 'https://jyznguhencjwtzupxjjk.supabase.co'
+    assert.throws(localUrl, /LOCAL_BACKEND_UNAVAILABLE/)
+  } finally {
+    names.forEach((name,index) => {if(previous[index]===undefined)delete process.env[name];else process.env[name]=previous[index]})
+  }
+})
 
 test('submit requires durable submission boundary; completion requires receipt', () => {
   assert.throws(() => transition('claimed', 'submitted', false), /INVALID_TRANSITION/)
@@ -34,6 +52,7 @@ test('fence rejects other workers, stale tokens/generations/versions and expired
 test('event boundary rejects arbitrary states, absent receipt, and arbitrary error text', () => {
   const base = {eventId:'b969ec26-e046-4dbb-864f-2176237341f4',type:'heartbeat',version:0,generation:1,claimToken:'a'.repeat(64)}
   assert.equal(validateEvent(base).type, 'heartbeat')
+  assert.equal(validateEvent({...base,type:'uncertain',errorCode:'PAPER_OUT'}).errorCode,'PAPER_OUT')
   assert.throws(() => validateEvent({...base,type:'ready'}), /INVALID_INPUT/)
   assert.throws(() => validateEvent({...base,type:'submitted'}), /INVALID_INPUT/)
   assert.throws(() => validateEvent({...base,type:'failed',errorCode:'private document text'}), /INVALID_INPUT/)
@@ -62,4 +81,11 @@ test('bounded JSON rejects invalid or oversized input; errors never echo diagnos
   assert.equal(response.status,500)
   assert.equal(response.headers.get('cache-control'),'no-store')
   assert.equal((await response.text()).includes('credential'),false)
+})
+
+test('active print service accepts A4 and rejects F4 for new orders', async () => {
+ const {isOrderPaperAvailable,ORDER_PAPER_OPTIONS}=await import('../src/lib/order-paper')
+ assert.equal(isOrderPaperAvailable('A4'),true)
+ assert.equal(isOrderPaperAvailable('F4'),false)
+ assert.deepEqual(ORDER_PAPER_OPTIONS,['A4'])
 })

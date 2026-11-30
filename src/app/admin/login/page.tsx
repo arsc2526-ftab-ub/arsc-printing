@@ -1,11 +1,11 @@
-﻿'use client'
+'use client'
 
 import { useState, useEffect } from 'react'
 import { COPY_PAGES } from '@/lib/copy'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { Button } from '@/components/ui/button'
-import { Printer, Shield, Lock, Mail, AlertCircle, Info } from 'lucide-react'
+import { M3Pressable } from '@/components/m3'
+import { UserCircleDuotone, WarningCircleDuotone } from '@/components/icons'
 
 // Demo credentials for local simulation
 const DEMO_EMAIL = 'admin@arsc-printing.com'
@@ -76,20 +76,20 @@ export default function AdminLogin() {
       <div className="rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] p-space6 sm:p-space8 shadow-elevation-1 space-y-6">
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-m bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex items-center justify-center mx-auto">
-            <Shield className="h-6 w-6" />
+            <UserCircleDuotone className="h-6 w-6" aria-hidden="true" />
           </div>
           <h1 className="text-headlineSmall-emphasized font-display text-[var(--md-sys-color-on-surface)]">
             {COPY_PAGES.login.text001}
           </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground">
+          <p className="text-bodyMedium text-[var(--md-sys-color-on-surface-variant)]">
             {COPY_PAGES.login.text002}
           </p>
         </div>
 
         {demoMode && (
-          <div className="p-3.5 rounded-md bg-secondary/50 border border-border text-xs text-muted-foreground space-y-1">
+          <div className="p-space4 rounded-l bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] text-bodySmall space-y-1">
             <div className="flex items-center gap-1.5 font-medium text-foreground">
-              <Info className="h-3.5 w-3.5 text-primary" />
+              <WarningCircleDuotone className="h-4 w-4" aria-hidden="true" />
               Mode Simulasi Lokal Aktif
             </div>
             <p>
@@ -98,9 +98,9 @@ export default function AdminLogin() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-space4">
           <div>
-            <label htmlFor="email" className="block text-xs font-medium text-foreground mb-1.5">
+            <label htmlFor="email" className="block text-labelLarge mb-space2">
               Alamat Email Operator
             </label>
             <div className="relative">
@@ -111,14 +111,14 @@ export default function AdminLogin() {
                 value={formData.email}
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 placeholder="admin@arsc-printing.com"
-                className="w-full h-11 pl-10 pr-3 text-sm rounded-md border border-input bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="w-full h-12 pl-10 pr-3 text-bodyMedium rounded-m border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]"
               />
-              <Mail className="absolute left-3 top-3 h-5 w-5 text-muted-foreground pointer-events-none" />
+              <UserCircleDuotone className="absolute left-3 top-3 h-5 w-5 text-muted-foreground pointer-events-none" aria-hidden="true" />
             </div>
           </div>
 
           <div>
-            <label htmlFor="password" className="block text-xs font-medium text-foreground mb-1.5">
+            <label htmlFor="password" className="block text-labelLarge mb-space2">
               Kata Sandi
             </label>
             <div className="relative">
@@ -129,26 +129,26 @@ export default function AdminLogin() {
                 value={formData.password}
                 onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                 placeholder="••••••••"
-                className="w-full h-11 pl-10 pr-3 text-sm rounded-md border border-input bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className="w-full h-12 pl-10 pr-3 text-bodyMedium rounded-m border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-[var(--md-sys-color-on-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]"
               />
-              <Lock className="absolute left-3 top-3 h-5 w-5 text-muted-foreground pointer-events-none" />
+              <UserCircleDuotone className="absolute left-3 top-3 h-5 w-5 text-muted-foreground pointer-events-none" aria-hidden="true" />
             </div>
           </div>
 
           {error && (
-            <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-900 rounded-md text-xs flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 text-red-700 shrink-0" />
+            <div role="alert" className="p-space3 bg-[var(--md-custom-color-error-container)] text-[var(--md-custom-color-on-error-container)] rounded-m text-bodySmall flex items-center gap-space2">
+              <WarningCircleDuotone className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{error}</span>
             </div>
           )}
 
-          <Button
+          <M3Pressable
             type="submit"
-            disabled={loading}
-            className="w-full h-11 text-sm bg-primary hover:bg-primary/90 text-primary-foreground font-semibold shadow-xs"
+            pair="primary" disabled={loading}
+            className="w-full min-h-12 rounded-full text-labelLarge-emphasized bg-[var(--md-sys-color-primary)] hover:opacity-90 text-[var(--md-sys-color-on-primary)] shadow-elevation-1"
           >
             {loading ? 'Memverifikasi…' : 'Masuk ke Dashboard'}
-          </Button>
+          </M3Pressable>
         </form>
       </div>
     </div>

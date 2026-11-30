@@ -54,7 +54,12 @@ Request:
 Allowed types: heartbeat, submission_started, submitted, backend_completed, failed, uncertain.
 submitted requires `backendJobId` (1..128 safe characters) and `backendInstanceId`.
 failed/uncertain require `errorCode` from FILE_INVALID, DOWNLOAD_FAILED, BACKEND_REJECTED,
-BACKEND_FAILED, SUBMIT_UNKNOWN, WORKER_RESTART. Do not send free-form document/error text.
+BACKEND_FAILED, SUBMIT_UNKNOWN, WORKER_RESTART, PAPER_OUT. Do not send free-form document/error text.
+
+`PAPER_OUT` is an additive operator signal when CUPS reports a media-empty printer reason
+after submission. The job remains `needs_reconciliation`; the worker never resubmits it.
+The operator must inspect the printer and any partial pages before recording completion or
+creating an explicit reprint. Printer/driver sensors may not report an empty tray reliably.
 Response: `{ "job": { "id":"uuid", "status":"claimed", "version":2, "generation":1, "leaseUntil":"...", "submissionStartedAt":null, "backendJobId":null } }`.
 Every successful event increments version, including heartbeat; use returned version.
 Same eventId + identical request is replayed without mutation (even after lease expiry);

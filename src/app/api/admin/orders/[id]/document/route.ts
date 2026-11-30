@@ -1,5 +1,5 @@
 import {z} from 'zod'
-import {adminAuth,json,jobFailure,JobError} from '@/lib/api-security'
+import {adminAuth,json,jobFailure,JobError,storageBucket} from '@/lib/api-security'
 import {canonicalPath} from '@/lib/storage'
 export async function GET(request:Request,context:{params:Promise<{id:string}>}){
  try{
@@ -12,7 +12,7 @@ export async function GET(request:Request,context:{params:Promise<{id:string}>})
   const path=kind==='document'?o.file_path:o.payment_proof_path
   if(!path||(kind==='document'?o.file_deleted:o.payment_proof_deleted))throw new JobError('DOCUMENT_DELETED',410)
   canonicalPath(id,kind as 'document'|'proof',path)
-  const {data,error:signError}=await db.storage.from('documents').createSignedUrl(path,60,{download:true})
+  const {data,error:signError}=await db.storage.from(storageBucket).createSignedUrl(path,60)
   if(signError||!data)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
   return json({url:data.signedUrl,expiresIn:60})
  }catch(error){return jobFailure(error)}

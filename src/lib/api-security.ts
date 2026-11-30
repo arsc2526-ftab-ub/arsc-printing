@@ -1,13 +1,21 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 import {z} from 'zod'
-import {JobError,localDb} from './supabase/service'
-export {JobError,localDb}
+import {JobError,localDb,storageBucket} from './supabase/service'
+export {JobError,localDb,storageBucket}
 export const sha256=(value:string)=>createHash('sha256').update(value).digest('hex')
 export function equalSecret(a:string,b:string){
   const x=Buffer.from(sha256(a),'hex'),y=Buffer.from(sha256(b),'hex')
   return timingSafeEqual(x,y)
 }
 export function assertOrigin(request:Request){
+  const hostedAppOrigin=process.env.ARSC_APP_ORIGIN
+    ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined)
+  if(hostedAppOrigin&&process.env.ARSC_LOCAL_MODE!=='true'){
+    const origin=URL.parse(hostedAppOrigin)
+    if(!origin||origin.protocol!=='https:'||origin.origin!==hostedAppOrigin||
+      request.headers.get('host')!==origin.host||request.headers.get('origin')!==origin.origin)throw new JobError('FORBIDDEN',403)
+    return
+  }
   const target=new URL(request.url)
   // Next dev may reconstruct request.url as localhost even when bound to 127.0.0.1.
   // Use the actual Host only for this explicitly loopback-only application.
@@ -80,6 +88,15 @@ export async function adminAuth(request:Request){
   if(roleError||!role)throw new JobError('FORBIDDEN',403)
   return {db,user}
 }
+export async function memberAuth(request:Request){
+  const token=/^Bearer (\S+)$/.exec(request.headers.get('authorization')??'')?.[1]
+  if(!token)throw new JobError('UNAUTHENTICATED',401)
+  const db=localDb();const {data:{user},error}=await db.auth.getUser(token)
+  if(error||!user||!user.email_confirmed_at)throw new JobError('UNAUTHENTICATED',401)
+  const {data:membership,error:membershipError}=await db.from('member_memberships').select('user_id').eq('user_id',user.id).eq('status','verified').maybeSingle()
+  if(membershipError||!membership)throw new JobError('FORBIDDEN',403)
+  return {db,user}
+}
 export async function workerAuth(request:Request){
   const m=/^Bearer ([a-f0-9-]{36})\.([A-Za-z0-9_-]{32,128})$/.exec(request.headers.get('authorization')??'')
   if(!m||!z.string().uuid().safeParse(m[1]).success)throw new JobError('UNAUTHENTICATED',401)
@@ -90,10 +107,22 @@ export async function workerAuth(request:Request){
 export async function customerAuth(request:Request,id:string,mutation=false){
   if(!z.string().uuid().safeParse(id).success)throw new JobError('INVALID_INPUT',400)
   if(mutation)assertOrigin(request)
+  const bearer=/^Bearer (\S+)$/.exec(request.headers.get('authorization')??'')?.[1]
+  const db=localDb()
+  if(bearer){
+    const {data:{user},error:authError}=await db.auth.getUser(bearer)
+    if(authError||!user||!user.email_confirmed_at)throw new JobError('UNAUTHENTICATED',401)
+    const {data:membership,error:memberError}=await db.from('member_memberships').select('user_id').eq('user_id',user.id).eq('status','verified').maybeSingle()
+    if(memberError||!membership)throw new JobError('FORBIDDEN',403)
+    const {data:owned,error}=await db.from('orders').select('id,status,version,pickup_code,member_id,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,layout,file_sha256,amount_due,actual_pages,created_at,estimated_time').eq('id',id).eq('member_id',user.id).maybeSingle()
+    if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
+    if(!owned)throw new JobError('FORBIDDEN',403)
+    return {db,order:owned,token:''}
+  }
   const token=cookieToken(request,id)
   if(!token)throw new JobError('FORBIDDEN',403)
   if(mutation)assertCsrf(request,token)
-  const db=localDb();const {data:order,error}=await db.from('orders').select('id,status,version,pickup_code,capability_hash,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,file_sha256,amount_due,actual_pages,created_at,estimated_time').eq('id',id).maybeSingle()
+  const {data:order,error}=await db.from('orders').select('id,status,version,pickup_code,member_id,capability_hash,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,layout,file_sha256,amount_due,actual_pages,created_at,estimated_time').eq('id',id).maybeSingle()
   if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
   if(!order||!order.capability_hash||!equalSecret(sha256(token),order.capability_hash)||!Number.isFinite(Date.parse(order.created_at))||Date.now()-Date.parse(order.created_at)>7*86400000)throw new JobError('FORBIDDEN',403)
   return {db,order,token}

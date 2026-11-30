@@ -152,10 +152,8 @@ export const COPY_UI = {
   "faculty": "Fakultas Teknologi Agroindustri dan Biosistem (FTAB)",
   "locationLabel": "Sekretariat ARSC Gedung A FTAB UB",
   "serviceHours": "Jam layanan fleksibel. Pesanan akan diperiksa pada sesi berikutnya.",
-  "contactLabel": "Hubungi Arina: +62 878-8283-2706",
-  "contactTel": "tel:+6287882832706",
   "contactWhatsapp": "https://wa.me/6287882832706",
-  "contactWhatsappLabel": "WhatsApp Arina",
+  "contactWhatsappLabel": "WhatsApp kami",
   "orderCta": "Buat pesanan",
   "navHome": "Beranda",
   "navOrder": "Pesan",
@@ -199,9 +197,9 @@ export const COPY_HOME = {
   heroSubtitle: "Kirim PDF, bayar sesuai tagihan, lalu ambil pesanan di sekretariat ARSC.",
   tariffHeading: "Tarif yang jelas",
   tariffBwLabel: "Hitam putih",
-  tariffBwValue: "Rp 500 per halaman",
+  tariffBwValue: "Rp 500 per lembar",
   tariffColorLabel: "Warna",
-  tariffColorValue: "Rp 750 per halaman",
+  tariffColorValue: "Rp 750 per lembar",
   queueCountSuffix: "pesanan dalam antrean",
   queueLink: "Lihat antrean",
 } as const;
@@ -214,9 +212,9 @@ export const COPY_PAGES = {
     "text004": "Lacak pesanan",
     "text005": "Tarif yang jelas",
     "text006": "Hitam putih",
-    "text007": "Rp 500 per halaman",
+    "text007": "Rp 500 per lembar",
     "text008": "Warna",
-    "text009": "Rp 750 per halaman",
+    "text009": "Rp 750 per lembar",
     "text010": "Lihat antrean",
     "text011": "Dari PDF ke meja ambil",
     "text012": "Unggah PDF",
@@ -232,7 +230,7 @@ export const COPY_PAGES = {
     "text002": "Siapkan PDF dan bukti pembayaran. Kami akan memeriksa pesanan sebelum mencetak.",
     "text003": "Ringkasan pesanan",
     "text004": "Nama lengkap",
-    "text005": "Nomor WhatsApp atau Telegram",
+    "text005": "Nomor WhatsApp",
     "text006": "Dokumen PDF",
     "text007": "PDF saja, maksimal 10 MiB.",
     "text008": "Jumlah halaman sedang diperiksa",
@@ -250,7 +248,7 @@ export const COPY_PAGES = {
     "text020": "Tegak",
     "text021": "Mendatar",
     "text022": "Catatan untuk petugas (opsional)",
-    "text023": "Ketersediaan ukuran F4 diperiksa petugas.",
+    "text023": "Printer aktif belum mendukung F4. Pesanan saat ini hanya menerima A4.",
     "text024": "Estimasi biaya",
     "text025": "Estimasi; tagihan akhir dihitung dari berkas oleh server.",
     "text026": "Kode QRIS pembayaran ARSC",
@@ -264,7 +262,8 @@ export const COPY_PAGES = {
     "text034": "Lanjut ke pembayaran",
     "text035": "Periksa pesanan",
     "text036": "Bukti pembayaran belum terunggah. Coba kirim lagi.",
-    "text037": "Tagihan dihitung dari PDF yang diterima. Periksa kembali jumlahnya."
+    "text037": "Tagihan dihitung dari PDF yang diterima. Periksa kembali jumlahnya.",
+    "text038": "Pratinjau PDF"
   },
   "success": {
     "text001": "Pesanan terkirim",
@@ -391,7 +390,8 @@ export const COPY_PAGES = {
     "text069": "Cetak ulang pesanan?",
     "text070": "Hasil sebelumnya mungkin sudah tercetak. Cetak ulang dapat menghasilkan dokumen ganda.",
     "text071": "Saya memahami risiko dokumen ganda.",
-    "text072": "Cari pesanan"
+    "text072": "Cari pesanan",
+    "text073": "Kertas terdeteksi habis. Isi baki, periksa apakah ada halaman yang sudah tercetak, lalu rekonsiliasi job. Cetak ulang hanya setelah memastikan tidak ada hasil sebagian."
   }
 } as const;
 

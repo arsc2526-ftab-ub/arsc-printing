@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { usePathname } from 'next/navigation';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
   FileTextDuotone,
@@ -13,9 +14,9 @@ import {
 import { M3Pressable } from '@/components/m3';
 
 const ADMIN_SECTIONS = [
-  { href: '#pesanan', label: 'Pesanan', icon: FileTextDuotone },
-  { href: '#rekap', label: 'Rekap', icon: ReceiptDuotone },
-  { href: '#perangkat', label: 'Perangkat', icon: PrinterDuotone },
+  { href: '#orders', label: 'Pesanan', icon: FileTextDuotone },
+  { href: '#summary', label: 'Rekap', icon: ReceiptDuotone },
+  { href: '#workers', label: 'Perangkat', icon: PrinterDuotone },
 ] as const;
 
 export interface AdminShellProps {
@@ -26,14 +27,30 @@ export interface AdminShellProps {
 export function AdminShell({ children, onLogout }: AdminShellProps) {
   const [drawerOpen, setDrawerOpen] = React.useState(false);
   const [mounted, setMounted] = React.useState(false);
+  const pathname = usePathname();
+  const [activeSection, setActiveSection] = React.useState('#orders');
+  const isLogin = pathname === '/admin/login';
   React.useEffect(() => setMounted(true), []);
+  React.useEffect(() => {
+    if (isLogin) return;
+    const sections = ADMIN_SECTIONS.map((item) => document.querySelector(item.href)).filter(Boolean) as HTMLElement[];
+    if (!sections.length) return;
+    const observer = new IntersectionObserver((entries) => {
+      const visible = entries.filter((entry) => entry.isIntersecting).sort((a,b) => b.intersectionRatio-a.intersectionRatio)[0];
+      if (visible) setActiveSection(`#${visible.target.id}`);
+    }, { rootMargin: '-96px 0px -55% 0px', threshold: [0, .2, .5, .8] });
+    sections.forEach((section) => observer.observe(section));
+    return () => observer.disconnect();
+  }, [isLogin]);
+
+  if (isLogin) return <div className="min-h-[calc(100vh-80px)]">{children}</div>;
 
   return (
     <div className="min-h-[calc(100vh-80px)] flex flex-col xl:flex-row">
       {/* Desktop Admin Rail >= 1200px */}
       <aside
         aria-label="Navigasi petugas"
-        className="hidden xl:flex flex-col items-center justify-between w-[88px] shrink-0 bg-[var(--md-sys-color-surface-container)] border-r border-[var(--md-sys-color-outline-variant)]/40 py-space4"
+        className="hidden xl:flex xl:sticky xl:top-20 xl:self-start xl:h-[calc(100dvh-80px)] flex-col items-center justify-between w-[88px] shrink-0 bg-[var(--md-sys-color-surface-container)] border-r border-[var(--md-sys-color-outline-variant)]/40 py-space4"
       >
         <div className="flex flex-col items-center gap-space3 w-full px-2">
           {ADMIN_SECTIONS.map((item, idx) => {
@@ -42,9 +59,9 @@ export function AdminShell({ children, onLogout }: AdminShellProps) {
               <a
                 key={item.href}
                 href={item.href}
-                aria-current={idx === 0 ? 'page' : undefined}
+                aria-current={activeSection === item.href ? 'location' : undefined}
                 className={`w-16 min-h-[64px] rounded-m flex flex-col items-center justify-center gap-1 text-labelMedium ${
-                  idx === 0
+                  activeSection === item.href
                     ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
                     : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-on-surface)]/8'
                 }`}
@@ -114,8 +131,9 @@ export function AdminShell({ children, onLogout }: AdminShellProps) {
                         key={item.href}
                         href={item.href}
                         onClick={() => setDrawerOpen(false)}
+                        aria-current={activeSection === item.href ? 'location' : undefined}
                         className={`min-h-[48px] px-space4 rounded-full flex items-center gap-space3 text-labelLarge ${
-                          idx === 0
+                          activeSection === item.href
                             ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
                             : 'text-[var(--md-sys-color-on-surface-variant)] hover:bg-[var(--md-sys-color-on-surface)]/8'
                         }`}

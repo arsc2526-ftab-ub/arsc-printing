@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { WorkerState } from './state.mjs';
 import { FakePrinterAdapter } from './fake-printer.mjs';
+import { CupsPrinterAdapter } from './cups-printer.mjs';
 
 /**
  * PrintWorker implements the robust, fault-tolerant Unit C worker protocol.
@@ -28,13 +29,19 @@ export class PrintWorker {
     this.apiBaseUrl = (config.apiBaseUrl || 'http://127.0.0.1:3000').replace(/\/$/, '');
     this.stateDir = config.stateDir || path.join(process.cwd(), '.worker-state');
     this.tempDir = config.tempDir || path.join(process.cwd(), '.worker-tmp');
-    this.printer = config.printer || new FakePrinterAdapter({ printerKey: this.printerKey });
+    this.printer = config.printer || (process.env.PRINTER_BACKEND === 'cups'
+      ? new CupsPrinterAdapter({ printerKey: this.printerKey, queue: process.env.CUPS_QUEUE,
+        mediaOptions: { A4: process.env.CUPS_MEDIA_A4 || 'PageSize=A4', ...(process.env.CUPS_MEDIA_F4 ? { F4: process.env.CUPS_MEDIA_F4 } : {}) },
+        colorOptions: { bw: process.env.CUPS_COLOR_BW || 'Ink=MONO', color: process.env.CUPS_COLOR_COLOR || 'Ink=COLOR' } })
+      : new FakePrinterAdapter({ printerKey: this.printerKey }));
     
     this.state = new WorkerState(this.stateDir);
     this.heartbeatIntervalMs = config.heartbeatIntervalMs || 20000;
     this.maxTransportRetries = config.maxTransportRetries ?? 3;
     this.maxFileSizeBytes = config.maxFileSizeBytes || 10 * 1024 * 1024; // 10MiB cap per contract
-    this.allowedOrigins = config.allowedOrigins || ['http://127.0.0.1', 'http://localhost'];
+    this.allowedOrigins = config.allowedOrigins || [new URL(this.apiBaseUrl).origin];
+    this.signedStorageOrigin = config.signedStorageOrigin || this.allowedOrigins[0];
+    this.storageOrigin = config.storageOrigin || this.allowedOrigins[0];
 
     this.isRunning = false;
     this.activeJob = null;
@@ -232,8 +239,7 @@ export class PrintWorker {
     // Security check: worker pins configured storage origin & rejects redirects
     try {
       const parsedUrl = new URL(targetDownloadUrl);
-      const isAllowed = this.allowedOrigins.some(origin => parsedUrl.origin.startsWith(origin));
-      if (!isAllowed) {
+      if (parsedUrl.origin !== this.signedStorageOrigin) {
         const err = new Error(`Untrusted storage download origin: ${parsedUrl.origin}`);
         err.code = 'DOWNLOAD_FAILED';
         throw err;
@@ -244,7 +250,9 @@ export class PrintWorker {
       throw err;
     }
 
-    const downloadRes = await fetch(targetDownloadUrl, { redirect: 'error' });
+    const parsedDownloadUrl = new URL(targetDownloadUrl);
+    const downloadUrl = new URL(`${parsedDownloadUrl.pathname}${parsedDownloadUrl.search}`, this.storageOrigin);
+    const downloadRes = await fetch(downloadUrl, { redirect: 'error' });
     if (!downloadRes.ok) {
       const err = new Error(`Storage download failed with HTTP ${downloadRes.status}`);
       err.code = 'DOWNLOAD_FAILED';
@@ -395,13 +403,14 @@ export class PrintWorker {
 
       // Phase 7: Backend completed callback
       try {
+        await this.printer.waitForCompletion?.(receipt.backendJobId);
         await this.sendEvent(job, 'backend_completed', {
           backendJobId: receipt.backendJobId
         });
       } catch (cbErr) {
         this.log('warn', `Callback failure after submit: ${cbErr.message}. Marking uncertain.`);
         await this.sendEvent(job, 'uncertain', {
-          errorCode: 'BACKEND_FAILED',
+          errorCode: cbErr.code === 'PAPER_OUT' ? 'PAPER_OUT' : 'BACKEND_FAILED',
           backendJobId: receipt.backendJobId,
           receipt
         }).catch(() => {});
@@ -449,13 +458,13 @@ export class PrintWorker {
         const hasReceipt = this.printer.hasReceipt(record.jobId);
         if (hasReceipt) {
           const receipt = this.printer.getReceipt(record.jobId);
-          await this.sendEvent(record, 'uncertain', {
+          await this.sendEvent({ ...record, id: record.jobId }, 'uncertain', {
             errorCode: 'WORKER_RESTART',
             backendJobId: receipt.backendJobId,
             receipt
           }).catch(() => {});
         } else {
-          await this.sendEvent(record, 'uncertain', {
+          await this.sendEvent({ ...record, id: record.jobId }, 'uncertain', {
             errorCode: 'WORKER_RESTART'
           }).catch(() => {});
         }

@@ -47,6 +47,8 @@ interface WorkerItem {
   enabled: boolean;
 }
 
+type OrderWithMember = Order & { memberStatus?: string };
+
 interface DailySummary {
   date: string;
   timeZone: string;
@@ -118,7 +120,7 @@ const formatWorkerOption = (w: WorkerItem) => {
 };
 
 export default function AdminDashboard() {
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<OrderWithMember[]>([]);
   const [totalOrders, setTotalOrders] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -257,16 +259,23 @@ export default function AdminDashboard() {
     fetchOrders();
   }, [fetchOrders]);
 
-  const handleOpenFile = async (orderId: string, kind: 'document' | 'payment-proof') => {
+  const handleOpenFile = async (orderId: string, kind: 'document' | 'proof') => {
+    const preview = window.open('about:blank', '_blank');
+    if (!preview) {
+      m3Toast.error('Izinkan tab baru untuk membuka berkas.');
+      return;
+    }
+    preview.opener = null;
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(`/api/admin/orders/${orderId}/${kind}`, { headers });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal membuka berkas.');
-      if (data.url) {
-        window.open(data.url, '_blank', 'noopener,noreferrer');
+      const res = await fetch(`/api/admin/orders/${orderId}/document?kind=${kind}`, { headers });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || typeof data?.url !== 'string') {
+        throw new Error(res.status === 410 ? 'Berkas sudah dihapus atau belum diunggah.' : 'Gagal membuka berkas.');
       }
+      preview.location.replace(data.url);
     } catch (err: unknown) {
+      preview.close();
       m3Toast.error(err instanceof Error ? err.message : 'Gagal membuka berkas.');
     }
   };
@@ -390,7 +399,7 @@ export default function AdminDashboard() {
       )}
 
       {/* Summary Section: ONE card with 3 metric columns separated by 24px */}
-      <section id="summary" aria-label={COPY_PAGES.admin.text003} className="mt-6">
+      <section tabIndex={-1} id="summary" aria-label={COPY_PAGES.admin.text003} className="scroll-mt-24 mt-6">
         {summaryError ? (
           <div className="rounded-2xl border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 flex items-center justify-between gap-4">
             <span className="text-bodyMedium text-[var(--md-sys-color-error)]">
@@ -447,7 +456,7 @@ export default function AdminDashboard() {
       </section>
 
       {/* Filter Card: 2-row grid with 16px gaps */}
-      <section id="workers" className="mt-8 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 space-y-4">
+      <section tabIndex={-1} id="workers" className="scroll-mt-24 mt-8 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-start">
           <div className="flex-1 space-y-1.5">
             <label
@@ -591,7 +600,7 @@ export default function AdminDashboard() {
       </section>
 
       {/* Orders List */}
-      <section id="orders" className="mt-6 space-y-4">
+      <section tabIndex={-1} id="orders" className="scroll-mt-24 mt-6 space-y-4">
         <div className="flex items-center justify-between">
           <p className="text-labelLarge text-[var(--md-sys-color-on-surface-variant)]">
             {formatCopy(COPY_PAGES.admin.text017, { total: totalOrders })}
@@ -646,6 +655,8 @@ export default function AdminDashboard() {
                     </div>
 
                     <div className="flex flex-col sm:items-end gap-1">
+                      <span className="text-labelSmall px-2 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]">{order.memberStatus === 'verified' ? 'Anggota ARSC' : order.memberStatus === 'guest' || !order.memberStatus ? 'Tamu' : 'Status anggota belum terverifikasi'}</span>
+                      <span className="text-labelSmall">Pembayaran: {order.payment_status === 'verified' ? 'Terverifikasi' : order.payment_status === 'rejected' ? 'Ditolak' : 'Menunggu verifikasi'}</span>
                       <AnimatePresence mode="wait">
                         <motion.span
                           key={order.status}
@@ -683,7 +694,7 @@ export default function AdminDashboard() {
 
                     <Button
                       variant="outline"
-                      onClick={() => handleOpenFile(order.id, 'payment-proof')}
+                      onClick={() => handleOpenFile(order.id, 'proof')}
                     >
                       <ImageIcon className="w-4 h-4" />
                       {COPY_PAGES.admin.text034}
@@ -832,6 +843,12 @@ export default function AdminDashboard() {
                 Rp {activeReceipt.order.amountDue.toLocaleString('id-ID')}
               </p>
             </div>
+
+            {activeReceipt.jobs.some((job) => job.lastErrorCode === 'PAPER_OUT') && (
+              <p role="alert" className="p-3 rounded-lg bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] text-bodySmall">
+                {COPY_PAGES.admin.text073}
+              </p>
+            )}
 
             <div className="space-y-2">
               <h3 className="text-titleSmall font-semibold">Riwayat proses</h3>

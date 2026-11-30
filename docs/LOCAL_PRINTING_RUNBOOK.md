@@ -50,9 +50,9 @@ node scripts/local-dev.mjs
 
 ---
 
-## 3. Menjalankan Print Worker Lokal (Fake Worker)
+## 3. Menjalankan Print Worker Lokal
 
-Worker cetak Unit C diimplementasikan menggunakan Node.js ESM murni tanpa dependensi eksternal, beroperasi dengan `FakePrinterAdapter`:
+Worker cetak Unit C menggunakan Node.js ESM. Mode default tetap `FakePrinterAdapter`; adapter fisik CUPS hanya aktif jika di-opt-in eksplisit:
 
 ```powershell
 # Jalankan seluruh test suite resmi (18 test Unit A/B di Bun + 8 test Unit C di Node)
@@ -60,7 +60,16 @@ bun run test
 
 # Menjalankan worker simulasi lokal
 bun run worker:fake
+
+# Contoh worker fisik setelah antrean CUPS siap
+PRINTER_BACKEND=cups CUPS_QUEUE=ARSC_L3210 PRINTER_KEY=epson-l3210 node worker/main.mjs
+# Brother DCP-T220 setelah tersambung, driver/queue siap, dan antrean diuji
+PRINTER_BACKEND=cups CUPS_QUEUE=BROTHER_DCP_T220 PRINTER_KEY=brother-dcp-t220 node worker/main.mjs
 ```
+
+`CUPS_QUEUE` harus cocok persis dengan tujuan `lpstat -p`. Jangan daftarkan worker fisik ke backend sampai migration/API mengizinkan `printerKey` non-`fake` dan konfigurasi backend tidak lagi loopback-only; migration cloud wajib melalui audit kolisi, SQL manual, persetujuan owner, dan post-verification. CUPS menerima permintaan cetak, bukan bukti kertas keluar; operator tetap memeriksa hasil fisik sebelum menandai pesanan diserahkan. Adapter menolak `scaleMode=fill` karena semantik crop belum diterapkan.
+
+Opsi `CUPS_MEDIA_A4`, `CUPS_MEDIA_F4`, `CUPS_COLOR_BW`, dan `CUPS_COLOR_COLOR` harus berupa pasangan CUPS `name=value` yang memang muncul di `lpoptions -p <queue> -l`. Epson saat ini mendukung `PageSize=A4` serta `Ink=MONO`/`Ink=COLOR`; PPD-nya tidak menawarkan F4/custom paper, jadi adapter menolak F4. Untuk Brother, tentukan mapping baru setelah driver vendor terpasang dan kemampuan antrean diperiksa.
 
 ### Parameter Konfigurasi Worker (Environment Variables)
 - `WORKER_ID`: UUID worker (default: random UUID v4).
@@ -116,7 +125,7 @@ Pada dashboard admin `/admin`, pesanan berstatus `needs_reconciliation` menampil
 Laporan audit teknis menegaskan bahwa item berikut **belum diverifikasi pada database nyata**:
 1. **Eksekusi SQL & RLS**: Belum diuji terhadap instance PostgreSQL lokal aktif (karena Docker & Supabase CLI belum diaktifkan).
 2. **Konkurensi SKIP LOCKED**: Uji konkurensi saat ini dijalankan terhadap mock HTTP in-memory.
-3. **Driver CUPS & Perangkat Keras**: Tidak ada pengujian fisik ke printer nyata atau driver CUPS pada fase ini.
+3. **Driver CUPS & Perangkat Keras**: Baseline audit ini mendahului pengujian fisik; status terbaru dicatat di bawah pada uji perangkat fisik.
 
 ---
 
@@ -126,3 +135,33 @@ Setelah aplikasi dan worker lokal stabil serta disetujui:
 1. Verifikasi server HP t530 via SSH `t530-ai` (terbukti sukses dengan user `openbot`).
 2. Instalasi dan konfigurasi driver CUPS pada HP t530 secara terisolasi.
 3. Menjalankan worker sebagai service `systemd` pada HP t530 yang terhubung ke backend ARSC Printing.
+## Uji perangkat fisik di t530-arsc
+
+**Hasil lokal 2026-11-26:** Alur website staging (`http://127.0.0.1:3180`) → order tamu sintetis → autentikasi admin sintetis/verifikasi bukti → worker → Epson `ARSC_L3210` telah berjalan. Dokumen pembanding adalah PDF A4 tepat tiga halaman di `E:\OpenBot\Shared\arsc-printing-simulasi-tugas-a4-3-halaman.pdf`; CUPS mencatat job `ARSC_L3210-9` selesai dan antrean idle. Setelah tes, orders/jobs/workers/admin sintetis dan objek Storage berjumlah 0. Lembar fisik masih perlu dibandingkan langsung karena status CUPS tidak membuktikan tinta, keterbacaan, atau margin. Seluruh uji memakai staging lokal: API `127.0.0.1:18490`, DB `127.0.0.1:18492`; port `18480`/`18432` dipakai tunnel SSH yang sudah ada. Tidak ada Cloud atau Vercel yang disentuh.
+
+CUPS hanya menerima koneksi loopback. Jalankan worker di t530-arsc dengan akses ke antrean CUPS lokal. Host cadangan t530 pribadi tetap untuk backup.
+
+- Epson L3210 terdeteksi lewat USB sebagai `04b8:1188` dan memakai antrean `ARSC_L3210` dengan PPD ESC/P-R L3250. Gunakan `media=A4` dan `Ink=MONO` atau `Ink=COLOR`. PPD ini hanya menawarkan ukuran tetap. US Legal adalah 216 × 356 mm. F4 harus punya ukuran F4 yang terverifikasi di driver sebelum ditawarkan untuk cetak otomatis.
+- Brother DCP-T220 disiapkan sebagai antrean terpisah `BROTHER_DCP_T220`, tetapi printer belum terhubung dan queue belum dibuat/diverifikasi. Driver Install Tool resmi Debian sudah diunduh ke `/home/arsc/arsc-printing-worker/drivers/brother/linux-brprinter-installer-2.2.6-0.gz` pada `t530-arsc` dan arsip gzip lolos pemeriksaan integritas lokal. Tool belum dijalankan atau driver dipasang. Untuk USB, [panduan resmi Brother](https://support.brother.com/g/b/faqend.aspx?c=id&faqid=faq00100556_000&lang=en&prod=dcpt220_all) meminta perangkat disambungkan sebelum menjalankan installer; tool vendor mengubah konfigurasi sistem. Saat printer tiba, cek model/USB ID dan arsitektur host (`x86_64`), sambungkan USB, lalu jalankan installer dan ikuti prompt. Jika memakai driver 32-bit di host amd64, ikuti [prasyarat resmi Brother](https://support.brother.com/g/b/faqend.aspx?c=in&faqid=faq00100678_000&ftype3=100257&lang=en&pfs=1&prod=dcpt220_all). Cocokkan URI USB sebelum membuat queue; catat opsi warna/media dari `lpoptions -p BROTHER_DCP_T220 -l`. Epson tetap jadi tujuan utama sampai Brother lulus uji.
+- Gunakan PDF sintetis bertanda jelas untuk uji A4 hitam putih dan warna; opsi F4 disembunyikan dari formulir karena belum didukung printer aktif. Cek job lewat IPP dan cocokkan ukuran/lembar di baki. Penerimaan CUPS bukan bukti kertas keluar.
+- Jika CUPS melaporkan `media-empty-error` atau `media-empty-warning`, worker menyimpan `PAPER_OUT` dan mengalihkan job ke `needs_reconciliation`. Isi baki, periksa apakah ada hasil utuh atau sebagian, lalu rekonsiliasi. Cetak ulang hanya sebagai tindakan admin eksplisit setelah memeriksa kemungkinan halaman ganda. Sensor printer/driver mungkin tidak melaporkan baki kosong; petugas tetap memeriksa fisik.
+- Jika hasil job ambigu, rekonsiliasi sebelum mencetak ulang. Untuk dokumen nyata, verifikasi retensi spool CUPS dan jadwal penghapusan unggahan aplikasi.
+
+Uji dari browser di staging dengan akun sintetis dan satu worker aktif per antrean:
+
+| Peran | Hasil yang harus terlihat |
+| --- | --- |
+| Pelanggan (alur aktif) | Pesanan memakai pembayaran QRIS per pesanan dan unggah bukti; admin memverifikasi pembayaran lalu menyetujui cetak. Tidak ada sistem saldo akun atau jalur anggota otomatis. Pelanggan hanya dapat melihat pesanannya melalui capability sesi. |
+| Admin Printing | Dapat memeriksa pembayaran, menyetujui tamu, merekonsiliasi kiriman ambigu, dan menyerahkan hasil. |
+| Worker | Token hanya berlaku untuk worker yang terdaftar. Restart atau koneksi putus setelah pengiriman tidak mengirim ulang pekerjaan yang sama. |
+
+### Sesi lokal Epson
+
+Website lokal berjalan di http://127.0.0.1:3100. Akun operator lokal memakai `operator@arsc.local`. Pada akun Windows yang membuat kredensial, perintah ini menyalin password lokal dari penyimpanan terenkripsi Windows ke clipboard.
+
+```powershell
+$secure = (Get-Content -Raw E:/OpenBot/Tools/arsc-printing-local-admin.dpapi).Trim() | ConvertTo-SecureString
+Set-Clipboard ([Net.NetworkCredential]::new('', $secure).Password)
+```
+
+Tempel di halaman admin lokal. Worker `arsc-printing-local` berjalan di t530-arsc dengan config privat. Sesi web dan dua tunnel SSH berjalan di workstation. Setelah reboot workstation, jalankan tunnel ke simulator t530 untuk port 18480 dan reverse tunnel ke t530-arsc untuk port 18480 serta 3100, lalu jalankan Next.js pada 127.0.0.1:3100 dengan konfigurasi lokal. Jangan menggunakan kredensial atau database Cloud untuk alur ini.

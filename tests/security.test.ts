@@ -44,6 +44,9 @@ test('proof accepts parsed PNG/JPEG only; SVG, wrong magic and oversize rejected
 })
 test('server price uses validated pages/copies and canonical path excludes traversal',()=>{
  assert.equal(computePrice(2,3,'bw'),3000);assert.equal(computePrice(2,3,'color'),4500)
+ assert.equal(computePrice(10,1,'bw','2-up'),2500)
+ assert.equal(computePrice(9,3,'bw','2-up'),7500)
+ assert.equal(computePrice(9,2,'color','4-up'),4500)
  assert.throws(()=>computePrice(501,1,'bw'),/INVALID_INPUT/)
  assert.throws(()=>canonicalPath(id,'document','../secret'),/INVALID_INPUT/)
  assert.equal(canonicalPath(id,'document','orders/'+id+'/document/random.pdf'),'orders/'+id+'/document/random.pdf')

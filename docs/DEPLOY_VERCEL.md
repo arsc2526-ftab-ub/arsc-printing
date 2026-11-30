@@ -1,40 +1,21 @@
-# Vercel Deployment Readiness — ARSC Printing
+# Deploy ARSC Printing ke Vercel
 
-> **Important:** This document is documentation-only. No API or auth code was changed.
+Build memakai `bun run build`. Untuk pengujian gunakan proyek Vercel `arsc2526/arsc-printing` pada environment Preview dan proyek Supabase `arsc-test`.
 
-## Build Command
+## Konfigurasi Preview
 
-```bash
-bun run build
-```
+| Nama variabel | Isi atau fungsi |
+| --- | --- |
+| `ARSC_SUPABASE_PROJECT_REF` | Referensi proyek staging yang disetujui |
+| `ARSC_LOCAL_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_URL` | Origin HTTPS proyek staging yang sama |
+| `ARSC_LOCAL_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Publishable key staging |
+| `ARSC_LOCAL_SUPABASE_SERVICE_ROLE_KEY` | Service-role key staging, simpan sebagai Secret |
+| `ARSC_LOCAL_CAPABILITY_SECRET`, `ARSC_LOCAL_CRON_SECRET` | Dua rahasia acak yang terpisah, simpan sebagai Secret |
+| `ARSC_DB_SCHEMA`, `ARSC_STORAGE_BUCKET` | `arsc_printing` dan `arsc_printing_documents` |
+| `NEXT_PUBLIC_ARSC_SIMULATION` | `true` untuk Preview simulasi |
 
-(Runs `next build`.)
+Mode HTTPS memvalidasi origin Supabase terhadap referensi proyek, skema, dan bucket. Validasi permintaan browser memakai `VERCEL_URL` atau `ARSC_APP_ORIGIN` yang eksplisit. Gunakan URL deployment untuk pengujian. Mode workstation tetap menggunakan `ARSC_LOCAL_MODE=true` dan HTTP loopback.
 
-## Environment Variables (Names Only)
+Terapkan bootstrap staging yang ditinjau, lalu tambahkan `arsc_printing` pada skema Data API. Uji Auth, order, unggah dokumen privat, admin, dan worker simulasi. Verifikasi data sintetis dibersihkan setelah tes. Perlindungan Vercel tetap berlaku. Jangan simpan atau menaruh kunci di Git atau chat.
 
-Set these in the Vercel project settings (never commit values):
-
-- `ARSC_LOCAL_MODE`
-- `ARSC_LOCAL_SUPABASE_URL`
-- `ARSC_LOCAL_SUPABASE_ANON_KEY`
-- `ARSC_LOCAL_SUPABASE_SERVICE_ROLE_KEY`
-- `ARSC_LOCAL_CAPABILITY_SECRET`
-- `ARSC_LOCAL_CRON_SECRET`
-- `NEXT_PUBLIC_SUPABASE_URL`
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `NEXT_PUBLIC_ARSC_SIMULATION` (set to `false` for physical/production, `true` for simulation)
-
-## Loopback Guard Blocker (Why Vercel Cannot Reach t530 Supabase As-Is)
-
-The current server and middleware code **explicitly rejects non-loopback Supabase URLs** (`http://localhost`, `http://127.0.0.1`, or `http://[::1]` only) and requires `ARSC_LOCAL_MODE === 'true'`:
-
-- **`src/lib/supabase/service.ts:9`**:
-  ```ts
-  if(process.env.ARSC_LOCAL_MODE==='true'&&u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)&&!u.username&&!u.password&&!u.search&&!u.hash&&u.pathname==='/')return u.origin
-  ```
-- **`src/lib/supabase/middleware.ts:9`**:
-  ```ts
-  if(process.env.ARSC_LOCAL_MODE!=='true'||url.protocol!=='http:'||!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||url.username||url.password||url.pathname!=='/'||url.search||url.hash||!key)throw new Error('unavailable')
-  ```
-
-Because Vercel serverless functions run on remote infrastructure (not loopback), any remote `https://` Supabase URL or t530 tunnel URL will be rejected by this guard until the guard is updated for production/remote deployment.
+Unggah saat ini masih melewati fungsi Vercel dan dibatasi oleh ukuran payload platform. Pengujian berkas kecil tidak membuktikan dukungan batas PDF dan bukti bayar yang ditampilkan aplikasi. Unggah privat langsung dan verifikasi ukuran/integritas tetap diperlukan sebelum produksi.

@@ -1,5 +1,62 @@
 # Decision Log (Architecture Decision Records)
 
+### [DEC-026] Isolated verified-member direct queue policy
+- **Date**: 2026-11-30
+- **Status**: Implemented locally and applied to isolated staging; production pending separate approval.
+- **Context**: Verified ARSC members may print before operator approval/payment recording, while guest orders must remain held until proof is verified and an operator approves them.
+- **Decision**: Store Printing-owned membership in `arsc_printing.member_memberships`, attach member-owned orders to `auth.users.id`, require confirmed Auth email plus `status='verified'`, and create a ready `print_jobs` entry with order status `queued` while leaving `payment_status='pending'`. Worker claim allows only active verified members for this branch. Admin payment and delivery use separate guarded RPCs. Guest flow and shared `public.*` objects remain unchanged.
+- **Rationale**: Preserves member order ownership and payment audit while avoiding shared-schema collisions or a general payment bypass; order/job creation remains idempotent and server-gated.
+- **Affected components**: `/api/orders`, `/api/upload`, `/api/member/orders`, admin order/action APIs, `arsc_printing` migration, staging integration test.
+- **Evidence boundary**: Staging API + real Supabase Auth/DB/Storage and Node worker passed with a fake printer adapter. Physical CUPS acceptance is unverified because SSH to the print host timed out. No production SQL ran.
+
+### [DEC-025] Explicit HTTPS project binding for hosted Printing
+- **Date**: 2026-11-29
+- **Status**: Verified in Vercel Preview against arsc-test.
+- **Context**: Vercel requires HTTPS and separate staging credentials while the workstation uses loopback.
+- **Decision**: Bind server clients to the configured project ref and the dedicated schema and bucket. Validate browser mutation origins and retain the loopback path for local tests.
+- **Rationale**: Prevent accidental use of a different Supabase project or shared Printing objects.
+- **Affected components**: Supabase clients, admin middleware, API origin guard, and Preview configuration.
+
+### [DEC-024] Brother worker requires explicit CUPS mappings
+- Date: 2026-11-29
+- Status: Implemented locally, pending hardware verification.
+- Context: The current option defaults come from the Epson PPD.
+- Decision: Require verified Brother A4 and color mappings and keep worker state on disk across service restarts. The service takes outbound HTTPS origins in private configuration.
+- Rationale: Driver-specific options and durable receipts prevent accidental fallback and duplicate submission during recovery.
+- Affected components: Physical worker launcher, deployment templates, and runbook.
+
+### [DEC-023] Keep customer payments per order; report paper-out for operator reconciliation
+- **Date**: 2026-11-26
+- **Status**: Local implementation and website-to-CUPS path verified; physical paper/error-sensor behavior must still be verified on the Epson.
+- **Context**: The customer clarified there is no account-credit/balance system. The CUPS adapter also lacked an operator-readable path for an empty-paper reason, and the earlier physical test used a blank PDF fixture.
+- **Decision**: Keep the existing manual QRIS-per-order payment and admin verification model; do not add account balances. Expose only A4 in the client, keep the F4 token commented for a later verified driver, and report CUPS media-empty status as `PAPER_OUT` leading to `needs_reconciliation`, never automatic resubmission. Make physical E2E use a visible, synthetic marked PDF.
+- **Rationale**: Matches current product behavior, prevents blank test evidence, and avoids duplicates/partial-page confusion after a media fault.
+- **Affected**: Order form, CUPS adapter/worker error schema, admin receipt, copy registry, E2E test, and runbook. No Cloud schema or production deployment change.
+
+### [DEC-022] Make Printing schema and Storage bucket configurable
+- **Date**: 2026-11-26
+- **Status**: Local implementation and SQL draft only; staging/production use not approved or verified.
+- **Context**: Read-only Cloud audit found shared objects that the original Printing migrations must not alter. Backend Supabase clients previously defaulted to the shared `public` schema and `documents` bucket.
+- **Decision**: Allow an explicit validated `ARSC_DB_SCHEMA` and `ARSC_STORAGE_BUCKET`, retaining current defaults for local compatibility. Prepare a standalone fresh-schema SQL draft using `arsc_printing` and a separate private `arsc_printing_documents` bucket. Keep the loopback-only URL guard unchanged.
+- **Rationale**: Enables an isolated staging trial without taking ownership of shared roles, helper functions, or Storage policies. Configurability alone does not make the Cloud API reachable or prove RLS/role correctness.
+- **Affected**: Supabase service/middleware clients, upload/download/cleanup bucket calls, `docs/sql/`, and handoff. No SQL executed, Cloud config changed, or deployment performed.
+
+### [DEC-021] Isolate Printing objects before shared Supabase Cloud rollout
+- **Date**: 2026-11-25
+- **Status**: Required design direction; implementation and owner approval pending.
+- **Context**: Read-only catalog audit of active shared project `arsc` found existing `public.user_roles`, an existing `public.is_admin()` without explicit `search_path` configuration, and a public `documents` bucket with broad policies. Printing tables were absent. Current migration `202611180002_private_print_jobs.sql` drops policies on `user_roles`, replaces `is_admin()`, and changes `documents` bucket privacy/policies.
+- **Decision**: Do not apply current migrations to shared Cloud. Redesign Printing to use product-owned namespaced tables, an explicit Printing admin mapping/helper, and a dedicated private Storage bucket. Preserve all shared roles, helper functions, buckets, and policies. Apply only after collision review, staging verification, backup/rollback proof, and explicit owner approval.
+- **Rationale**: Existing objects belong to other products; modifying their policies or function behavior could break authorization or expose files. Missing Printing tables do not imply an empty or isolated project.
+- **Affected**: `supabase/migrations/202611180001..0003`, backend queries/RPCs, Storage configuration, and role tests. No remote mutation was performed.
+
+### [DEC-020] Explicit opt-in CUPS adapter with fail-closed printer settings
+- **Date**: 2026-11-25
+- **Status**: Accepted for local implementation; production activation blocked by schema/deployment gates.
+- **Context**: Physical printing needs a CUPS adapter while preserving frozen print protocol v1, fake simulation default, and no-automatic-duplicate recovery behavior.
+- **Decision**: Add opt-in CUPS selected only by `PRINTER_BACKEND=cups` and exact `CUPS_QUEUE`; persist accepted CUPS receipts atomically; reject unsupported `fill` scaling before submission. Fake remains the default. DCP-T220 is a future queue only until device and driver are verified.
+- **Rationale**: CUPS acceptance is not physical proof. A crash after submission but before receipt persistence must go to reconciliation, never reprint automatically. Unsupported settings must not be silently ignored.
+- **Affected**: `worker/cups-printer.mjs`, worker tests and runbook. No SQL, production service or device queue changed.
+
 ### [DEC-001] Adoption of Modular Logging Protocol
 - **Date**: 2026-09-16
 - **Status**: Accepted
@@ -144,3 +201,11 @@
   4. Keep `main` (`28845fc`) untouched until explicit merge approval.
 - **Rationale**: Prevents accidental cloud schema/RLS collisions across shared ARSC apps, keeps local loopback simulation safe, and eliminates context fragmentation for future sessions.
 - **Affected**: `docs/AI_HANDOFF_COMPLETE_CONTEXT.md`, `AGENTS.md`, `logs/*`; no runtime application, API, or database code modified.
+
+### [DEC-020] Production Release Approval, Main Merge, and `@student.ub.ac.id` Member Policy
+- **Date**: 2026-11-30
+- **Status**: Approved by owner
+- **Decision**:
+  1. Merge `feat/redesign-v2` into `main` and deploy `arsc-printing` to Vercel Production targeting shared Supabase Cloud (`jyznguhencjwtzupxjjk`, schema `arsc_printing`, bucket `arsc_printing_documents`).
+  2. Assign `adesur@student.ub.ac.id` as Printing operator (`arsc_printing.user_roles = admin`) and all `@student.ub.ac.id` accounts in `auth.users` as verified ARSC members (`arsc_printing.member_memberships`), without modifying `public.user_roles`, `public.is_admin()`, or shared `documents` storage policies.
+  3. Require a full encrypted PostgreSQL snapshot prior to production SQL execution, and defer physical CUPS print verification until `t530-arsc` is powered on.

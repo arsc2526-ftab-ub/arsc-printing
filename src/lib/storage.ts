@@ -1,15 +1,16 @@
 import {Worker} from 'node:worker_threads'
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
-import {JobError,readBoundedBody,localDb} from './api-security'
+import {JobError,readBoundedBody,localDb,storageBucket} from './api-security'
+import {countPrintSheets,printSheetRate,type PrintLayout} from './print-pricing'
 export type FileKind='document'|'proof'
 export function canonicalPath(id:string,kind:FileKind,path:string){
  if(!z.string().uuid().safeParse(id).success||!['document','proof'].includes(kind)||!new RegExp('^orders/'+id+'/'+kind+'/[a-zA-Z0-9_.-]+$').test(path)||path.includes('..'))throw new JobError('INVALID_INPUT',400)
  return path
 }
-export function computePrice(pages:number,copies:number,color:'bw'|'color'){
+export function computePrice(pages:number,copies:number,color:'bw'|'color',layout:PrintLayout='1-up'){
  if(!Number.isInteger(pages)||!Number.isInteger(copies)||pages<1||pages>500||copies<1||copies>100||pages*copies>1000||!['bw','color'].includes(color))throw new JobError('INVALID_INPUT',400)
- return pages*copies*(color==='color'?750:500)
+ return countPrintSheets(pages,copies,layout)*printSheetRate(color)
 }
 // Isolate untrusted parsers with a deadline and V8 heap budget. No shell/remote code.
 const parserCode=`const {parentPort,workerData}=require('node:worker_threads');
@@ -69,7 +70,7 @@ export async function deleteStoredFile(db:ReturnType<typeof localDb>,id:string,k
  const patch=kind==='document'?{file_deleted:true,file_url:null}:{payment_proof_deleted:true,payment_proof_url:null}
  const {data:marked,error:markError}=await db.from('orders').update({...patch,version:o.version+1}).eq('id',id).eq('version',o.version).eq('status',o.status).select('id').maybeSingle()
  if(markError||!marked)throw new JobError('STALE_VERSION')
- const {error:removeError}=await db.storage.from('documents').remove([path])
+  const {error:removeError}=await db.storage.from(storageBucket).remove([path])
  if(removeError)throw new JobError('STORAGE_DELETE_PENDING',503)
 }
 export async function cleanupExpired(db:ReturnType<typeof localDb>){

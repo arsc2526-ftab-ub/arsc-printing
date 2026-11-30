@@ -1,0 +1,29 @@
+[Unit]
+Description=ARSC Printing CUPS worker
+Wants=network-online.target
+Requires=cups.service
+After=network-online.target cups.service
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=simple
+User=arsc-worker
+Group=arsc-worker
+WorkingDirectory=/opt/arsc-printing
+EnvironmentFile=/etc/arsc-printing/worker.env
+Environment=ARSC_WORKER_DATA_DIR=/var/lib/arsc-print-worker
+ExecStart=/usr/bin/node /opt/arsc-printing/worker/run-cups.mjs
+StateDirectory=arsc-print-worker
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=180s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

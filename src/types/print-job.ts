@@ -1,6 +1,6 @@
 export type JobStatus = 'ready' | 'claimed' | 'submitted' | 'backend_completed' | 'failed' | 'needs_reconciliation'
 export type JobEventType = 'heartbeat' | 'submission_started' | 'submitted' | 'backend_completed' | 'failed' | 'uncertain'
-export type WorkerErrorCode = 'FILE_INVALID' | 'DOWNLOAD_FAILED' | 'BACKEND_REJECTED' | 'BACKEND_FAILED' | 'SUBMIT_UNKNOWN' | 'WORKER_RESTART'
+export type WorkerErrorCode = 'FILE_INVALID' | 'DOWNLOAD_FAILED' | 'BACKEND_REJECTED' | 'BACKEND_FAILED' | 'SUBMIT_UNKNOWN' | 'WORKER_RESTART' | 'PAPER_OUT'
 export interface JobEvent {
   eventId: string; type: JobEventType; version: number; generation: number; claimToken: string
   backendJobId?: string; backendInstanceId?: string; errorCode?: WorkerErrorCode
