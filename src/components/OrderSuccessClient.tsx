@@ -1,517 +1,269 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import type { Order } from "@/types/order";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { CheckCircle, Home, Search, Copy, Check, Sparkles, PartyPopper, Download, Plus } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
-import { motion, PageTransition, FadeInUp, ScaleIn, StaggerContainer, StaggerItem } from "@/components/animations";
-import { formatCurrency } from "@/lib/utils";
+import * as React from 'react';
+import Link from 'next/link';
+import { motion, useReducedMotion } from 'framer-motion';
+import { m3Transition } from '@/lib/motion';
+import {
+  CheckCircleDuotone,
+  CopyDuotone,
+  WarningCircleDuotone,
+} from '@/components/icons';
+import {
+  COPY_PAGES,
+  COPY_UI,
+  COPY_TOASTS,
+  COPY_TIMELINE_STEPS,
+  COPY_VALIDATION,
+  COPY_ORDER_STATUS,
+} from '@/lib/copy';
+import { M3Pressable, getM3LayerVars, M3StateLayer, m3Toast } from '@/components/m3';
 
-// Dynamic imports use libraries that may not be installed in the dev environment.
-// We attempt a dynamic import and fall back to loading via CDN; silence TS where necessary.
-
-type Props = {
-  initialOrderId?: string | null;
-};
-
-// Confetti particle component
-function ConfettiParticle({ delay, x }: { delay: number; x: number }) {
-  const colors = ['#3b82f6', '#8b5cf6', '#ec4899', '#10b981', '#f59e0b'];
-  const color = colors[Math.floor(Math.random() * colors.length)];
-
-  return (
-    <motion.div
-      initial={{ y: -20, x, opacity: 1, rotate: 0 }}
-      animate={{
-        y: 400,
-        x: x + (Math.random() - 0.5) * 100,
-        opacity: 0,
-        rotate: Math.random() * 360,
-      }}
-      transition={{
-        duration: 3,
-        delay,
-        ease: "easeOut",
-      }}
-      className="absolute top-0 w-2 h-2 rounded-sm"
-      style={{ backgroundColor: color, left: `${x}%` }}
-    />
-  );
+function getTimelineIndex(status: string | null): number {
+  if (status === 'delivered') return 4;
+  if (status === 'approved') return 2;
+  return 1;
 }
 
-import NoOrderFound from "@/components/NoOrderFound";
+export default function OrderSuccessClient({ initialOrderId }: { initialOrderId: string | null }) {
+  const reduced = useReducedMotion() === true;
+  const [loading, setLoading] = React.useState(Boolean(initialOrderId));
+  const [status, setStatus] = React.useState<string | null>(null);
+  const [pickupCode, setPickupCode] = React.useState<string | null>(null);
+  const [amountDue, setAmountDue] = React.useState<number | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = React.useState(false);
 
-export default function OrderSuccessClient({ initialOrderId }: Props) {
-  const router = useRouter();
-  const { toast } = useToast();
-  const [orderId, setOrderId] = useState<string | null>(initialOrderId || null);
-  // Copy feature disabled for now (kept for future re-enable)
-  // const [copied, setCopied] = useState(false);
-  const [showConfetti, setShowConfetti] = useState(true);
-  const [downloading, setDownloading] = useState(false);
-  // Used to avoid rendering the lookup input until we've checked sessionStorage
-  const [checkedSession, setCheckedSession] = useState(false);
-
-  useEffect(() => {
-    // Check sessionStorage (do this once on mount) and hydrate orderId if available
-    try {
-      const id = sessionStorage.getItem('lastOrderId');
-      if (!orderId && id) setOrderId(id);
-    } catch (e) {
-      // ignore (e.g., in sandboxed environments where sessionStorage is not available)
+  React.useEffect(() => {
+    if (!initialOrderId) {
+      setLoading(false);
+      return;
     }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
 
-    // Hide confetti after animation
-    const timer = setTimeout(() => setShowConfetti(false), 4000);
-
-    setCheckedSession(true);
-
-    return () => clearTimeout(timer);
-  }, [orderId]);
-
-  /* Copy feature disabled for now (kept for future re-enable)
-  const copyOrderId = async () => {
-    if (orderId) {
-      await navigator.clipboard.writeText(orderId);
-      setCopied(true);
-      toast({
-        title: "ID Pesanan disalin",
-        description: "Gunakan ID ini untuk melacak pesanan Anda",
-      });
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
-  */
-
-  const [orderData, setOrderData] = useState<Order | null>(null);
-  const [loadingOrder, setLoadingOrder] = useState(false);
-  const [lookupId, setLookupId] = useState('');
-  const [lookupError, setLookupError] = useState<string | null>(null);
-
-  // Pricing defaults for receipt calculations
-  const priceBw = Number(process.env.NEXT_PUBLIC_PRICE_BW ?? '') || 500;
-  const priceColor = Number(process.env.NEXT_PUBLIC_PRICE_COLOR ?? '') || 750;
-
-  // Small helpers for generating safe HTML
-  const escapeHtml = (str: string) => {
-    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  };
-  const escapeAttr = (str: string) => {
-    return String(str || '').replace(/"/g, '%22');
-  };
-  const capitalize = (s?: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
-
-  // Load external script by URL and wait for global var to appear
-  const loadScript = (src: string, globalName?: string) => {
-    return new Promise<void>((resolve, reject) => {
-      // If global already available, resolve
-      if (globalName && (window as unknown as Record<string, unknown>)[globalName]) return resolve();
-      const existing = document.querySelector(`script[src="${src}"]`);
-      if (existing) {
-        existing.addEventListener('load', () => resolve());
-        existing.addEventListener('error', () => reject(new Error('Failed to load script')));
-        return;
-      }
-      const s = document.createElement('script');
-      s.src = src;
-      s.async = true;
-      s.onload = () => resolve();
-      s.onerror = () => reject(new Error('Failed to load script'));
-      document.head.appendChild(s);
-    });
-  };
-
-  const downloadReceiptPdf = async () => {
-    if (!orderId) return;
-    setDownloading(true);
-    let wrapper: HTMLDivElement | null = null;
-    try {
-      // Ensure we have the order data
-      let data = orderData;
-      if (!data) {
-        const res = await fetch(`/api/orders?id=${orderId}`);
-        if (!res.ok) throw new Error('Gagal mengambil data pesanan');
-        data = await res.json();
-      }
-
-      // Build the same HTML as the html receipt but in a hidden wrapper
-      const createdAt = new Date(data.created_at).toLocaleString();
-      const totalPages = (data.pages ?? 1) * data.copies;
-      const pricePer = data.color_mode === 'color' ? priceColor : priceBw;
-      const totalPrice = pricePer * totalPages;
-
-      const receiptHtml = `
-        <div style="box-sizing:border-box;background:#fff;padding:24px;font-family:Inter,Arial,sans-serif;color:#0f172a;width:210mm;height:297mm;display:flex;flex-direction:column;">
-          <div style="display:flex;gap:16px;align-items:center;border-bottom:1px solid #f1f5f9;padding-bottom:16px;margin-bottom:16px;">
-            <div style="width:48px;height:48px;border-radius:6px;background:#10b981;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700">AR</div>
-            <div>
-              <div style="font-weight:700;font-size:18px">ARSC Printing — Bukti Pesanan</div>
-              <div style="color:#64748b;font-size:13px">ID: ${escapeHtml(data.id)} • ${createdAt}</div>
-            </div>
-          </div>
-
-          <div style="display:flex;gap:24px;flex-wrap:wrap;margin-bottom:16px">
-            <div style="min-width:160px">
-              <div style="font-size:12px;color:#64748b;margin-bottom:4px">Nama</div>
-              <div style="font-weight:600">${escapeHtml(data.customer_name || '')}</div>
-            </div>
-            <div style="min-width:160px">
-              <div style="font-size:12px;color:#64748b;margin-bottom:4px">Kontak</div>
-              <div>${escapeHtml(data.contact || '')}</div>
-            </div>
-          </div>
-
-          <div style="margin-bottom:12px">
-            <table style="width:100%;border-collapse:collapse">
-              <thead>
-                <tr style="text-align:left;color:#64748b;font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:0.02em">
-                  <th style="padding:8px">Item</th>
-                  <th style="padding:8px">Keterangan</th>
-                  <th style="padding:8px">Halaman</th>
-                  <th style="padding:8px">Salinan</th>
-                  <th style="padding:8px">Harga</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td style="padding:8px">Cetak Dokumen</td>
-                  <td style="padding:8px">${escapeHtml(data.file_name || '—')}</td>
-                  <td style="padding:8px">${data.pages ?? 1}</td>
-                  <td style="padding:8px">${data.copies}</td>
-                  <td style="padding:8px">${formatCurrency(totalPrice)}</td>
-                </tr>
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td colspan="4" style="text-align:right;padding:12px 8px;font-weight:700">Total</td>
-                  <td style="padding:12px 8px;font-weight:700">${formatCurrency(totalPrice)}</td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-
-          <div style="padding:0 0 12px 0">
-            <div style="font-size:13px;color:#64748b;margin-bottom:6px">Catatan</div>
-            <div style="margin-bottom:8px">${escapeHtml(data.notes || '')}</div>
-          </div>
-          <div style="flex:1;display:flex;align-items:center;justify-content:center;padding-top:8px;overflow:hidden;box-sizing:border-box">
-            ${data.payment_proof_url ? `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box;overflow:hidden"><div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center"><img src="${escapeAttr(data.payment_proof_url)}" crossorigin="anonymous" style="max-width:100%;max-height:calc(100% - 28px);object-fit:contain;border:1px solid #e6eef6;border-radius:8px;display:block" alt="Bukti Pembayaran"/><div style="font-size:14px;color:#64748b;margin-top:8px">Bukti Pembayaran</div></div></div>` : ''}
-          </div>
-        </div>
-      `;
-
-      // Create offscreen wrapper
-      wrapper = document.createElement('div');
-      wrapper.style.position = 'fixed';
-      wrapper.style.left = '-9999px';
-      wrapper.style.top = '0';
-      wrapper.style.width = '210mm';
-      wrapper.style.height = '297mm';
-      wrapper.style.background = '#fff';
-      wrapper.innerHTML = receiptHtml;
-      document.body.appendChild(wrapper);
-
-      // Try dynamic imports first
-      let html2canvas: unknown = null;
-      let jsPDF: unknown = null;
-      try {
-        const html2canvasImp = await import('html2canvas');
-        html2canvas = html2canvasImp.default || html2canvasImp;
-        const jsPDFImp = await import('jspdf');
-        jsPDF = jsPDFImp.jsPDF || jsPDFImp.default || jsPDFImp;
-      } catch (e) {
-        // Try loading from CDN as fallback
-        try {
-          await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js', 'html2canvas');
-          await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js', 'jspdf');
-          const win = window as unknown as Record<string, unknown>;
-          html2canvas = (win.html2canvas as unknown) as unknown;
-          // jspdf UMD exposes window.jspdf.jsPDF
-          jsPDF = ((win.jspdf as unknown) && ((win.jspdf as unknown) as Record<string, unknown>)['jsPDF']) as unknown;
-        } catch (err) {
-          // Unable to load libs; fallback to HTML receipt
-          toast({ title: 'PDF tidak tersedia', description: 'Ekspor PDF memerlukan dependensi. Mengunduh HTML sebagai gantinya.' });
-          // reuse existing HTML download flow
-          const blob = new Blob([`ARSC Printing - Bukti Pesanan\n\nID: ${data.id}\nNama: ${data.customer_name}`], { type: 'text/plain' });
-          const url = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          a.download = `arsc-receipt-${data.id}.txt`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          URL.revokeObjectURL(url);
-          return;
+    fetch('/api/orders?id=' + encodeURIComponent(initialOrderId), {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(COPY_VALIDATION.forbidden);
         }
+        return res.json();
+      })
+      .then((data) => {
+        setStatus(typeof data?.status === 'string' ? data.status : null);
+        const code = typeof data?.pickupCode === 'string' ? data.pickupCode : typeof data?.pickup_code === 'string' ? data.pickup_code : null;
+        setPickupCode(code);
+        setAmountDue(typeof data?.amount_due === 'number' ? data.amount_due : null);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : COPY_VALIDATION.forbidden);
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [initialOrderId]);
+
+  const handleCopyPickup = async () => {
+    if (!pickupCode) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
       }
-
-      // Render wrapper to canvas
-      const options = { scale: 2, useCORS: true, backgroundColor: '#ffffff' };
-      const html2canvasFn = html2canvas as unknown as (el: HTMLElement, opts?: Record<string, unknown>) => Promise<HTMLCanvasElement>;
-      const canvas = await html2canvasFn(wrapper, options);
-
-      // Generate PDF (A4 size, 210 x 297 mm, with 10mm margin)
-      const JsPDFCtor = jsPDF as unknown as { new(opts?: Record<string, unknown>): { addImage: (img: string, format: string, x: number, y: number, w: number, h: number) => void; save: (filename?: string) => void } };
-      const pdf = new JsPDFCtor({ unit: 'mm', format: 'a4' });
-      const pageWidth = 210;
-      const pageHeight = 297;
-      const margin = 10;
-      // Convert canvas to image
-      const imgData = (canvas as HTMLCanvasElement).toDataURL('image/jpeg', 0.95);
-      // Calculate dimensions in mm preserving aspect ratio
-      const imgWidthPx = (canvas as HTMLCanvasElement).width;
-      const imgHeightPx = (canvas as HTMLCanvasElement).height;
-      const pxToMm = (px: number) => px * 25.4 / 96; // assuming 96 DPI
-      const imgWidthMm = pageWidth - margin * 2;
-      const imgHeightMm = (imgHeightPx * imgWidthMm) / imgWidthPx;
-
-      const y = margin;
-      pdf.addImage(imgData, 'JPEG', margin, y, imgWidthMm, imgHeightMm);
-
-      // Save PDF
-      pdf.save(`arsc-receipt-${data.id}.pdf`);
-
-      toast({ title: 'Unduhan PDF dimulai', description: 'Bukti pesanan berhasil diunduh (PDF).' });
-    } catch (err) {
-      console.error('Download receipt PDF error:', err);
-      toast({ title: 'Gagal', description: 'Tidak dapat mengunduh bukti pesanan sebagai PDF', variant: 'destructive' });
-    } finally {
-      setDownloading(false);
-      if (wrapper && wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+      await navigator.clipboard.writeText(pickupCode);
+      setCopiedCode(true);
+      m3Toast.success(COPY_TOASTS.copyPickup);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      m3Toast.error(COPY_TOASTS.clipboardFailed);
     }
   };
 
-  // Fetch order details when orderId is set
-  useEffect(() => {
-    const load = async () => {
-      if (!orderId) {
-        setOrderData(null);
-        return;
-      }
-      setLoadingOrder(true);
-      setLookupError(null);
-      try {
-        const res = await fetch(`/api/orders?id=${orderId}`);
-        if (!res.ok) throw new Error('Order not found');
-        const data = await res.json();
-        setOrderData(data);
-      } catch (err: unknown) {
-        setOrderData(null);
-        setLookupError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setLoadingOrder(false);
-      }
-    };
-    load();
-  }, [orderId]);
-
-
-
-
-
-
-
-  return (
-    <PageTransition>
-      <div className="min-h-full py-8 sm:py-16 px-4 flex items-center justify-center relative overflow-hidden">
-        {/* Confetti animation (only when we actually have an orderId) */}
-        {orderId && showConfetti && (
-          <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            {[...Array(30)].map((_, i) => (
-              <ConfettiParticle
-                key={i}
-                delay={i * 0.1}
-                x={Math.random() * 100}
-              />
-            ))}
+  if (!initialOrderId) {
+    return (
+      <div className="max-w-[720px] mx-auto px-4 md:px-0 pt-6 md:pt-12 pb-12">
+        <div role="alert" className="p-space5 rounded-lPlus bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] flex items-start gap-space3">
+          <WarningCircleDuotone className="w-6 h-6 shrink-0" aria-hidden="true" />
+          <div>
+            <h1 className="text-titleMedium-emphasized">{COPY_VALIDATION.notFound}</h1>
+            <Link href="/order" className="inline-block mt-space3 underline text-labelLarge-emphasized">
+              {COPY_UI.orderCta}
+            </Link>
           </div>
-        )}
-
-        {/* Background decorative elements (show only when an order exists to avoid seams) */}
-        {orderId && (
-          <div className="absolute inset-0 overflow-hidden pointer-events-none">
-            <motion.div
-              initial={{ scale: 0, opacity: 0 }}
-              animate={{ scale: 1, opacity: 0.1 }}
-              transition={{ duration: 1 }}
-              className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-green-500/10 rounded-full blur-3xl"
-            />
-          </div>
-        )}
-
-        <div className="max-w-md w-full relative z-10">
-          {!checkedSession ? (
-            // subtle loading skeleton while we check sessionStorage
-            <div className="rounded-xl p-6">
-              <Skeleton className="h-40 w-full rounded-xl" />
-            </div>
-          ) : !orderId ? (
-            <NoOrderFound />
-          ) : (
-            // Success UI — shown only when we have an orderId
-            <>
-              <FadeInUp className="text-center mb-6 sm:mb-8">
-                <motion.div
-                  initial={{ scale: 0, rotate: -180 }}
-                  animate={{ scale: 1, rotate: 0 }}
-                  transition={{ type: "spring", bounce: 0.5, duration: 0.8 }}
-                  className="relative inline-block"
-                >
-                  <div className="mx-auto flex h-16 w-16 sm:h-24 sm:w-24 items-center justify-center rounded-full bg-gradient-to-br from-green-400 to-green-600 shadow-lg">
-                    <CheckCircle className="h-10 w-10 sm:h-14 sm:w-14 text-white" />
-                  </div>
-                  {/* Sparkle decorations */}
-                  <motion.div
-                    animate={{ scale: [1, 1.2, 1], opacity: [0.5, 1, 0.5] }}
-                    transition={{ duration: 2, repeat: Infinity }}
-                    className="absolute -top-2 -right-2"
-                  >
-                    <Sparkles className="h-6 w-6 text-yellow-500" />
-                  </motion.div>
-                  <motion.div
-                    animate={{ scale: [1, 1.2, 1], opacity: [0.5, 1, 0.5] }}
-                    transition={{ duration: 2, repeat: Infinity, delay: 0.5 }}
-                    className="absolute -bottom-1 -left-3"
-                  >
-                    <PartyPopper className="h-5 w-5 text-purple-500" />
-                  </motion.div>
-                </motion.div>
-              </FadeInUp>
-
-              <ScaleIn delay={0.3}>
-                <Card className="p-5 sm:p-8 text-center shadow-smooth border-border/50 bg-card/80 backdrop-blur-sm">
-                  <motion.h1
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.4 }}
-                    className="mb-3 text-2xl sm:text-3xl font-bold text-foreground tracking-tight"
-                  >
-                    Pesanan Berhasil! 🎉
-                  </motion.h1>
-
-                  {/* Original message (disabled for now):
-                  <motion.p
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ delay: 0.5 }}
-                    className="mb-6 text-muted-foreground"
-                  >
-                    Pesanan Anda telah diterima dan sedang diproses. Simpan ID pesanan di bawah untuk melacak status.
-                  </motion.p>
-                  */}
-
-                  <motion.p
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    transition={{ delay: 0.5 }}
-                    className="mb-6 text-muted-foreground"
-                  >
-                    Cek status pesanan Anda di Status Antrean.
-                  </motion.p>
-
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.9 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    transition={{ delay: 0.6 }}
-                    className="mb-6 sm:mb-8 rounded-xl sm:rounded-2xl bg-gradient-to-r from-muted to-muted/50 p-4 sm:p-6 border border-border/50"
-                  >
-                    <p className="text-xs text-muted-foreground mb-2 sm:mb-3 uppercase tracking-wider font-medium">
-                      ID Pesanan Anda
-                    </p>
-
-                    {loadingOrder ? (
-                      <p className="text-sm text-muted-foreground">Memuat data pesanan…</p>
-                    ) : lookupError ? (
-                      <p className="text-sm text-destructive">{lookupError}</p>
-                    ) : (
-                      <div className="flex items-center justify-center gap-2 sm:gap-3">
-                        <code className="text-sm sm:text-xl font-mono font-bold bg-background px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg sm:rounded-xl break-all max-w-full overflow-hidden">
-                          {orderId}
-                        </code>
-                        {/* Copy ID UI disabled for now (kept for future re-enable)
-                        <motion.div whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={copyOrderId}
-                            className="h-10 w-10 p-0 rounded-xl"
-                          >
-                            {copied ? (
-                              <Check className="h-4 w-4 text-green-500" />
-                            ) : (
-                              <Copy className="h-4 w-4" />
-                            )}
-                          </Button>
-                        </motion.div>
-                        */}
-                      </div>
-                    )}
-                  </motion.div>
-
-                  <StaggerContainer className="space-y-3">
-                    <StaggerItem>
-                      <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-                        <Button
-                          onClick={downloadReceiptPdf}
-                          className="w-full h-10 sm:h-12 rounded-xl bg-gradient-to-r from-primary to-secondary hover:opacity-90"
-                          size="lg"
-                          disabled={!orderId || downloading}
-                        >
-                          <Download className="mr-2 h-4 w-4" />
-                          {downloading ? 'Mengunduh...' : 'Unduh Bukti Pesanan'}
-                        </Button>
-                      </motion.div>
-                    </StaggerItem>
-
-                    <StaggerItem>
-                      <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-                        <Button
-                          onClick={() => router.push("/queue")}
-                          className="w-full h-10 sm:h-12 rounded-xl bg-gradient-to-r from-primary to-secondary hover:opacity-90 transition-opacity"
-                          size="lg"
-                        >
-                          <Search className="mr-2 h-4 w-4 sm:h-5 sm:w-5" />
-                          Cek Status Antrean
-                        </Button>
-                      </motion.div>
-                    </StaggerItem>
-
-                    <StaggerItem>
-                      <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-                        <Button
-                          onClick={() => router.push("/")}
-                          variant="outline"
-                          className="w-full h-10 sm:h-12 rounded-xl border-border/50"
-                          size="lg"
-                        >
-                          <Home className="mr-2 h-4 w-4 sm:h-5 sm:w-5" />
-                          Kembali ke Beranda
-                        </Button>
-                      </motion.div>
-                    </StaggerItem>
-
-                    <StaggerItem>
-                      <Button
-                        onClick={() => router.push("/order")}
-                        variant="outline"
-                        className="w-full h-10 sm:h-12 rounded-xl border-border/50"
-                        size="lg"
-                      >
-                        <Plus className="mr-2 h-4 w-4" />
-                        Buat Pesanan Baru
-                      </Button>
-                    </StaggerItem>
-                  </StaggerContainer>
-                </Card>
-              </ScaleIn>
-            </>
-          )}
         </div>
       </div>
-    </PageTransition>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="max-w-[720px] mx-auto px-4 md:px-0 pt-6 md:pt-12 pb-12 space-y-space4" aria-busy="true">
+        <div className="h-10 w-64 rounded-m bg-[var(--md-sys-color-surface-container-highest)] animate-pulse" />
+        <div className="h-28 w-full rounded-lPlus bg-[var(--md-sys-color-surface-container-highest)] animate-pulse" />
+        <div className="h-20 w-full rounded-lPlus bg-[var(--md-sys-color-surface-container-highest)] animate-pulse" />
+        <div className="h-40 w-full rounded-lPlus bg-[var(--md-sys-color-surface-container-highest)] animate-pulse" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="max-w-[720px] mx-auto px-4 md:px-0 pt-6 md:pt-12 pb-12 space-y-space4">
+        <div role="alert" className="p-space5 rounded-lPlus bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] flex items-start gap-space3">
+          <WarningCircleDuotone className="w-6 h-6 shrink-0" aria-hidden="true" />
+          <p className="text-bodyLarge">{error}</p>
+        </div>
+        <Link href="/order" className="inline-block underline text-labelLarge-emphasized text-[var(--md-sys-color-primary)]">
+          {COPY_UI.orderCta}
+        </Link>
+      </div>
+    );
+  }
+
+  const activeIdx = getTimelineIndex(status);
+  const statusInfo =
+    status && status in COPY_ORDER_STATUS
+      ? COPY_ORDER_STATUS[status as keyof typeof COPY_ORDER_STATUS]
+      : COPY_ORDER_STATUS.pending_verification;
+
+  return (
+    <div className="max-w-[720px] mx-auto px-4 md:px-0 pt-6 md:pt-12 pb-12 space-y-space6">
+      {/* Check32 + H1 + Body */}
+      <div className="flex items-start gap-space3">
+        <svg className="w-8 h-8 text-[var(--md-custom-color-success)] shrink-0 mt-1" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <motion.circle
+            cx="12"
+            cy="12"
+            r="10"
+            initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={m3Transition('effectsDefault', reduced)}
+          />
+          <motion.path
+            d="m9 12 2 2 4-4"
+            initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={m3Transition('effectsSlow', reduced)}
+          />
+        </svg>
+        <div>
+          <h1 className="text-headlineSmall-emphasized md:text-headlineMedium-emphasized font-display text-[var(--md-sys-color-on-surface)]">
+            {status && status !== 'pending_verification' ? statusInfo.label : COPY_PAGES.success.text001}
+          </h1>
+          <p className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] mt-space1">
+            {status && status !== 'pending_verification' ? statusInfo.sentence : COPY_PAGES.success.text002}
+          </p>
+        </div>
+      </div>
+
+      {/* Pickup Panel (440px) + Final Amount (256px) at 1280 */}
+      <div className="grid grid-cols-1 md:grid-cols-[440px_256px] gap-space6 items-stretch">
+        <motion.div
+          initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={m3Transition('spatialDefault', reduced)}
+          style={getM3LayerVars('primaryContainer', true)}
+          className="p-space5 rounded-lPlus bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] flex flex-col justify-between gap-space3"
+        >
+          <div className="flex items-start justify-between gap-space3">
+            <div>
+              <span className="text-labelLarge font-bold">{COPY_UI.pickupLabel}</span>
+              <div className="text-pickup font-code mt-1 select-all">
+                {pickupCode ?? COPY_UI.pickupMissing}
+              </div>
+            </div>
+            <M3Pressable
+              type="button"
+              pair="primaryContainer"
+              disabled={!pickupCode}
+              aria-label={COPY_UI.copyPickup}
+              onClick={() => void handleCopyPickup()}
+              className="w-12 h-12 rounded-full flex items-center justify-center shrink-0"
+            >
+              {copiedCode ? <CheckCircleDuotone className="w-6 h-6" /> : <CopyDuotone className="w-6 h-6" />}
+            </M3Pressable>
+          </div>
+        </motion.div>
+
+        <div className="p-space5 rounded-lPlus bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] flex flex-col justify-between">
+          <span className="text-labelLarge text-[var(--md-sys-color-on-surface-variant)]">Tagihan akhir</span>
+          <div className="text-amount-emphasized font-code text-[var(--md-sys-color-primary)] mt-space2">
+            {amountDue !== null ? `Rp ${amountDue.toLocaleString('id-ID')}` : '—'}
+          </div>
+          <span className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] mt-space2">
+            {statusInfo.label}
+          </span>
+        </div>
+      </div>
+
+      {/* 5-step Timeline from actual status */}
+      <ol className="p-space5 rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] shadow-elevation-1 space-y-space3">
+        {COPY_TIMELINE_STEPS.map((label, i) => {
+          const done = i < activeIdx;
+          const current = i === activeIdx;
+          return (
+            <motion.li
+              key={label}
+              aria-current={current ? 'step' : undefined}
+              initial={reduced ? { opacity: 1 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={reduced ? m3Transition('reduced', true) : { ...m3Transition('spatialDefault', false), delay: i * 0.06 }}
+              className="flex items-center gap-space3"
+            >
+              {done ? (
+                <CheckCircleDuotone className="w-5 h-5 text-[var(--md-custom-color-success)] shrink-0" aria-hidden="true" />
+              ) : current ? (
+                <span className="w-5 h-5 rounded-full ring-2 ring-[var(--md-sys-color-primary)] flex items-center justify-center shrink-0">
+                  <span className="w-2 h-2 rounded-full bg-[var(--md-sys-color-primary)]" />
+                </span>
+              ) : (
+                <span className="w-5 h-5 rounded-full border border-[var(--md-sys-color-outline)] shrink-0" />
+              )}
+              <span className={current ? 'text-titleSmall-emphasized text-[var(--md-sys-color-primary)]' : 'text-titleSmall'}>
+                {label}
+              </span>
+            </motion.li>
+          );
+        })}
+      </ol>
+
+      {/* Contact */}
+      <div className="p-space4 rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] flex flex-wrap items-center gap-x-4 gap-y-2 text-bodySmall">
+        <a
+          href={COPY_UI.contactWhatsapp}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-[var(--md-sys-color-primary)] font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+        >
+          {COPY_UI.contactWhatsappLabel}
+        </a>
+      </div>
+
+      {/* Actions */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-space3">
+        <Link
+          href="/track"
+          style={getM3LayerVars('primary')}
+          className="m3-control h-12 px-6 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-labelLarge-emphasized flex items-center justify-center"
+        >
+          <M3StateLayer />
+          <span>Lacak pesanan</span>
+        </Link>
+        <Link
+          href="/order"
+          style={getM3LayerVars('surface')}
+          className="m3-control h-12 px-6 rounded-full text-[var(--md-sys-color-primary)] text-labelLarge-emphasized flex items-center justify-center"
+        >
+          <M3StateLayer />
+          <span>Buat pesanan lain</span>
+        </Link>
+      </div>
+    </div>
   );
 }

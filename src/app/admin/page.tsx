@@ -1,1300 +1,1093 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
-
-// Small helper: Download link that shows countdown until deletion on hover
-function DownloadWithCountdown({ fileUrl, expiresAt }: { fileUrl: string; expiresAt?: string | null }) {
-  const [remaining, setRemaining] = useState<string | null>(null);
-  const intervalRef = useRef<number | null>(null);
-
-  const computeRemaining = useCallback(() => {
-    if (!expiresAt) {
-      setRemaining(null);
-      return;
-    }
-    const diff = new Date(expiresAt).getTime() - Date.now();
-    if (diff <= 0) {
-      setRemaining('0s');
-      return;
-    }
-    const hours = Math.floor(diff / (1000 * 60 * 60));
-    const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-    const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-    if (hours > 0) setRemaining(`${hours}h ${minutes}m ${seconds}s`);
-    else if (minutes > 0) setRemaining(`${minutes}m ${seconds}s`);
-    else setRemaining(`${seconds}s`);
-  }, [expiresAt]);
-
-  useEffect(() => {
-    // Keep updating in the background when the component mounts
-    computeRemaining();
-    intervalRef.current = window.setInterval(computeRemaining, 1000);
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
-  }, [computeRemaining]);
-
-  // Ensure immediate calculation when user hovers (avoids initial 'Download' showing briefly)
-  const handleMouseEnter = () => {
-    computeRemaining();
-  };
-
-  // Programmatic download helper (uses fetch to ensure download even when server doesn't set content-disposition)
-  const downloadFile = async (url: string) => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Network response was not ok');
-      const blob = await res.blob();
-      const contentDisposition = res.headers.get('content-disposition');
-      let filename = 'file';
-      if (contentDisposition) {
-        const match = /filename\*=UTF-8''(.+)|filename="?([^";]+)"?/.exec(contentDisposition);
-        if (match) filename = decodeURIComponent(match[1] || match[2]);
-      } else {
-        try {
-          const urlObj = new URL(url);
-          filename = decodeURIComponent(urlObj.pathname.split('/').pop() || filename);
-        } catch (e) {
-          console.warn('Failed to derive filename from URL', e);
-        }
-      }
-
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      // Fallback: open in new tab
-      window.open(url, '_blank');
-    }
-  };
-
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <motion.button
-          whileHover={{ scale: 1.1 }}
-          whileTap={{ scale: 0.9 }}
-          onMouseEnter={handleMouseEnter}
-          onClick={() => downloadFile(fileUrl)}
-          className="text-primary hover:text-primary/80"
-        >
-          <Download className="h-4 w-4" />
-        </motion.button>
-      </TooltipTrigger>
-      <TooltipContent side="top">{remaining ? `Hapus file dalam ${remaining}` : 'Unduh file'}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-// Simple inline deletion timer shown in the proof modal
-function DeletionTimer({ expiresAt }: { expiresAt?: string | null }) {
-  const [remaining, setRemaining] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!expiresAt) {
-      setRemaining(null);
-      return;
-    }
-
-    const compute = () => {
-      const diff = new Date(expiresAt!).getTime() - Date.now();
-      if (diff <= 0) return setRemaining('0s');
-      const hours = Math.floor(diff / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-      if (hours > 0) setRemaining(`${hours}h ${minutes}m ${seconds}s`);
-      else if (minutes > 0) setRemaining(`${minutes}m ${seconds}s`);
-      else setRemaining(`${seconds}s`);
-    };
-
-    compute();
-    const id = window.setInterval(compute, 1000);
-    return () => clearInterval(id);
-  }, [expiresAt]);
-
-  if (!expiresAt) return null;
-
-  return <p className="text-sm text-muted-foreground mt-2">Hapus bukti dalam {remaining ?? '—'}</p>;
-}
-
-// Tooltip content component that updates every second while mounted (used for proof tooltip)
-function ProofTooltipContent({ expiresAt }: { expiresAt?: string | null }) {
-  const [remaining, setRemaining] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!expiresAt) {
-      setRemaining(null);
-      return;
-    }
-
-    const compute = () => {
-      const diff = new Date(expiresAt!).getTime() - Date.now();
-      if (diff <= 0) return setRemaining('0s');
-      const hours = Math.floor(diff / (1000 * 60 * 60));
-      const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-      const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-      if (hours > 0) setRemaining(`${hours}h ${minutes}m ${seconds}s`);
-      else if (minutes > 0) setRemaining(`${minutes}m ${seconds}s`);
-      else setRemaining(`${seconds}s`);
-    };
-
-    compute();
-    const id = window.setInterval(compute, 1000);
-    return () => clearInterval(id);
-  }, [expiresAt]);
-
-  if (!expiresAt) return <>Lihat bukti pembayaran</>;
-  return <>Hapus bukti dalam {remaining ?? '—'}</>;
-}
-
-import { useRouter } from "next/navigation";
-import { Badge } from "@/components/ui/badge";
-import StatusBadge from "@/components/StatusBadge";
-import ColorModeBadge from "../../components/ColorModeBadge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { m3Transition } from '@/lib/motion';
+import { createClient } from '@/lib/supabase/client';
+import StatusBadge from '@/components/StatusBadge';
+import { Button } from '@/components/ui/button';
+import { M3ResponsiveDialog, m3Toast, CountUp } from '@/components/m3';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { useOrders } from "@/contexts/OrderContext";
-import { createClient } from "@/lib/supabase/client";
-import { CheckCircle, Clock, Printer, LogOut, RefreshCw, Download, XCircle, Shield, TrendingUp, Trash, Home, FileText, Eye } from "lucide-react";
-import dynamic from "next/dynamic";
+  RefreshCw as ArrowsClockwise,
+  FileText,
+  Image as ImageIcon,
+  CheckCircle,
+  XCircle,
+  RotateCcw as ArrowCounterClockwise,
+  AlertTriangle as Warning,
+  ShieldCheck,
+  Search as MagnifyingGlass,
+  Printer,
+  Receipt,
+  ChevronLeft as CaretLeft,
+  ChevronRight as CaretRight,
+  Calendar as CalendarBlank,
+  Info,
+  Ban as Prohibit,
+} from 'lucide-react';
+import { COPY_PAGES, formatReceiptEvent } from '@/lib/copy';
+import type { Order } from '@/types/order';
+import type { AdminAction } from '@/types/print-job';
 
-const LivePDFPreview = dynamic(() => import("@/components/LivePDFPreview"), { ssr: false });
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogAction,
-  AlertDialogCancel,
-} from "@/components/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
-} from "@/components/ui/dialog";
-import { formatDistanceToNow } from "date-fns";
-import { id as idLocale } from "date-fns/locale";
-import { useToast } from "@/hooks/use-toast";
-import { motion, PageTransition, FadeInUp, StaggerContainer, StaggerItem } from "@/components/animations";
-import { ToastAction } from "@/components/ui/toast";
-import type { OrderStatus, Order } from "@/types/order";
+const IS_SIMULATION = process.env.NEXT_PUBLIC_ARSC_SIMULATION === 'true';
+const COPY_SIMULATION_DISCLOSURE =
+  'Mode simulasi: alur ini memakai printer uji. Tidak ada dokumen fisik yang dicetak.';
 
-// Check if Supabase is properly configured
-function isSupabaseConfigured() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-  return url && key && !url.includes('placeholder') && !key.includes('placeholder')
+const formatCopy = (template: string, vars: Record<string, string | number>) => {
+  let out = template;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.split(`{${k}}`).join(String(v));
+  }
+  return out;
+};
+
+interface WorkerItem {
+  id: string;
+  printerKey: string;
+  enabled: boolean;
 }
 
-export default function Admin() {
-  const router = useRouter();
-  const { toast } = useToast();
-  const { orders, updateOrderStatus, loading, refreshOrders, error } = useOrders();
-  const [user, setUser] = useState<{ email: string } | null>(null);
-  const [demoMode, setDemoMode] = useState(false);
+type OrderWithMember = Order & { memberStatus?: string };
 
-  // Refresh state to match /queue 'Segarkan' behavior
-  const [refreshing, setRefreshing] = useState(false);
-  const lastClickRef = useRef<number | null>(null);
+interface DailySummary {
+  date: string;
+  timeZone: string;
+  orderCount: number;
+  pages: number;
+  revenueVerified: number;
+}
 
-  useEffect(() => {
-    const checkDemoMode = !isSupabaseConfigured();
-    setDemoMode(checkDemoMode);
-
-    if (checkDemoMode) {
-      // Check demo auth from localStorage
-      const demoAuth = localStorage.getItem('demo_admin_auth');
-      if (demoAuth) {
-        try {
-          const auth = JSON.parse(demoAuth);
-          // Check if demo auth is less than 24 hours old
-          const demoAdminTtlHours = Number(process.env.NEXT_PUBLIC_DEMO_ADMIN_AUTH_TTL_HOURS ?? process.env.NEXT_PUBLIC_ADMIN_AUTH_TTL_HOURS ?? 24);
-          if (auth.authenticated && Date.now() - auth.timestamp < demoAdminTtlHours * 60 * 60 * 1000) {
-            setUser({ email: auth.email });
-            return;
-          }
-        } catch {
-          // Invalid auth, redirect to login
-        }
-      }
-      // No valid demo auth, redirect to login
-      router.push('/admin/login');
-    } else {
-      // Check real Supabase auth
-      const checkUser = async () => {
-        const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
-          setUser({ email: user.email || '' });
-        }
-      };
-      checkUser();
-    }
-  }, [router]);
-
-  const handleLogout = async () => {
-    if (demoMode) {
-      localStorage.removeItem('demo_admin_auth');
-    } else {
-      const supabase = createClient();
-      await supabase.auth.signOut();
-    }
-    router.push('/admin/login');
-    router.refresh();
-  };
-
-  // Use the reusable StatusBadge component (see src/components/StatusBadge.tsx)
-  // Replaced local getStatusBadge function with component usage below.
-
-  const handleStatusUpdate = async (id: string, currentStatus: string) => {
-    if (currentStatus === "pending") {
-      const ok = await updateOrderStatus(id, "printing");
-      if (ok) toast({ title: "Status diperbarui", description: "Pesanan sedang dicetak" });
-    } else if (currentStatus === "printing") {
-      const ok = await updateOrderStatus(id, "completed");
-      if (ok) toast({ title: "Status diperbarui", description: "Pesanan selesai" });
-    }
-  };
-
-  const handleCancelOrder = async (id: string) => {
-    const ok = await updateOrderStatus(id, "cancelled");
-    if (ok) toast({ title: "Pesanan dibatalkan", variant: "destructive" });
-  };
-
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
-  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const [cancelModalOpen, setCancelModalOpen] = useState(false);
-  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
-  const [cancelling, setCancelling] = useState(false);
-
-  // Payment proof modal state
-  const [proofModalOpen, setProofModalOpen] = useState(false);
-  const [proofOrderId, setProofOrderId] = useState<string | null>(null);
-  const [proofUrl, setProofUrl] = useState<string | null>(null);
-  const [proofExpiresAt, setProofExpiresAt] = useState<string | null>(null);
-  const [proofDeleting, setProofDeleting] = useState(false);
-
-  // Minimal typed order shape for payment proof actions
-  type ProofableOrder = {
+interface ReceiptData {
+  order: {
     id: string;
-    payment_proof_url?: string | null;
-    payment_proof_expires_at?: string | null;
+    pickupCode: string;
+    customerName: string;
+    status: string;
+    paymentStatus: string;
+    amountDue: number;
+    pages: number;
+    copies: number;
+    createdAt: string;
+    verifiedAt: string | null;
+    approvedAt: string | null;
+    deliveredAt: string | null;
   };
+  jobs: Array<{
+    id: string;
+    revision: number;
+    status: string;
+    printerKey: string;
+    workerId: string;
+    backendJobId: string | null;
+    backendInstanceId: string | null;
+    lastErrorCode: string | null;
+  }>;
+  events: Array<{
+    eventId: string;
+    jobId: string;
+    type: string;
+    createdAt: string;
+  }>;
+}
 
-  // Visual audit modal state
-  const [auditModalOpen, setAuditModalOpen] = useState(false);
-  const [auditOrder, setAuditOrder] = useState<Order | null>(null);
+type ConfirmModalState =
+  | { type: 'verify'; order: Order }
+  | { type: 'reject'; order: Order }
+  | { type: 'approve'; order: Order }
+  | { type: 'deliver'; order: Order }
+  | { type: 'reprint'; order: Order }
+  | { type: 'cancel'; order: Order }
+  | null;
 
-  const openAuditModal = (order: Order) => {
-    setAuditOrder(order);
-    setTimeout(() => setAuditModalOpen(true), 0);
-  };
+const formatWib = (iso: string | null | undefined) => {
+  if (!iso) return '—';
+  return new Date(iso).toLocaleString('id-ID', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Asia/Jakarta',
+  });
+};
 
-  const openProofModal = (order: ProofableOrder) => {
-    setProofOrderId(order.id);
-    setProofUrl(order.payment_proof_url ?? null);
-    setProofExpiresAt(order.payment_proof_expires_at ?? null);
-    // Open modal on next tick
-    setTimeout(() => setProofModalOpen(true), 0);
-  };
+const formatWorkerOption = (w: WorkerItem) => {
+  const last4 = w.id.slice(-4);
+  if (!w.enabled) {
+    return formatCopy(COPY_PAGES.admin.text028, { last4ofId: last4 });
+  }
+  if (w.printerKey.toLowerCase().includes('fake')) {
+    return formatCopy(COPY_PAGES.admin.text026, { last4ofId: last4 });
+  }
+  return formatCopy(COPY_PAGES.admin.text027, { printerKey: w.printerKey });
+};
 
-  const closeProofModal = () => {
-    setProofModalOpen(false);
-    setProofOrderId(null);
-    setProofUrl(null);
-    setProofExpiresAt(null);
-  };
+export default function AdminDashboard() {
+  const [orders, setOrders] = useState<OrderWithMember[]>([]);
+  const [totalOrders, setTotalOrders] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const confirmDeletePaymentProof = async () => {
-    if (!proofOrderId) return setProofModalOpen(false);
-    setProofDeleting(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [appliedFromDate, setAppliedFromDate] = useState('');
+  const [appliedToDate, setAppliedToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
+
+  const [summaryDate, setSummaryDate] = useState<string>(() => {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+  });
+  const [summary, setSummary] = useState<DailySummary | null>(null);
+  const [summaryError, setSummaryError] = useState(false);
+
+  const [workers, setWorkers] = useState<WorkerItem[]>([]);
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string>('');
+
+  const [processingOrderId, setProcessingOrderId] = useState<string | null>(null);
+  const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
+  const [loadingReceipt, setLoadingReceipt] = useState(false);
+  const [showDeviceInfo, setShowDeviceInfo] = useState(false);
+
+  const [confirmModal, setConfirmModal] = useState<ConfirmModalState>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [confirmChecked, setConfirmChecked] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
+  const supabase = createClient();
+
+  const getAuthHeaders = useCallback(async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    return {
+      'Content-Type': 'application/json',
+      ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}),
+    };
+  }, [supabase]);
+
+  // Debounce search 350ms
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  const fetchWorkers = useCallback(async () => {
     try {
-      const res = await fetch('/api/delete-file', {
+      const headers = await getAuthHeaders();
+      const res = await fetch('/api/admin/workers', { headers });
+      if (res.ok) {
+        const data = await res.json();
+        const list: WorkerItem[] = data.items || data.workers || [];
+        setWorkers(list);
+        if (!selectedWorkerId && list.length > 0) {
+          const active = list.find((w) => w.enabled);
+          if (active) setSelectedWorkerId(active.id);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to fetch workers', err);
+    }
+  }, [getAuthHeaders, selectedWorkerId]);
+
+  const fetchSummary = useCallback(async () => {
+    try {
+      setSummaryError(false);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/summary?date=${summaryDate}`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setSummary(data);
+      } else {
+        setSummary(null);
+        setSummaryError(true);
+      }
+    } catch {
+      setSummary(null);
+      setSummaryError(true);
+    }
+  }, [getAuthHeaders, summaryDate]);
+
+  const fetchOrders = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      setLoading(true);
+      setError(null);
+      const headers = await getAuthHeaders();
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(pageSize),
+      });
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
+      if (appliedFromDate) params.set('from', appliedFromDate);
+      if (appliedToDate) params.set('to', appliedToDate);
+
+      const res = await fetch(`/api/admin/orders?${params.toString()}`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        throw new Error('Gagal memuat daftar pesanan.');
+      }
+      const data = await res.json();
+      setOrders(data.items || data.orders || []);
+      setTotalOrders(data.total ?? (data.items?.length || 0));
+    } catch (err: unknown) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setError(err instanceof Error ? err.message : 'Terjadi kesalahan saat memuat pesanan.');
+    } finally {
+      setLoading(false);
+    }
+  }, [getAuthHeaders, page, pageSize, statusFilter, debouncedQuery, appliedFromDate, appliedToDate]);
+
+  useEffect(() => {
+    fetchWorkers();
+  }, [fetchWorkers]);
+
+  useEffect(() => {
+    fetchSummary();
+  }, [fetchSummary]);
+
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders]);
+
+  const handleOpenFile = async (orderId: string, kind: 'document' | 'proof') => {
+    const preview = window.open('about:blank', '_blank');
+    if (!preview) {
+      m3Toast.error('Izinkan tab baru untuk membuka berkas.');
+      return;
+    }
+    preview.opener = null;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/orders/${orderId}/document?kind=${kind}`, { headers });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || typeof data?.url !== 'string') {
+        throw new Error(res.status === 410 ? 'Berkas sudah dihapus atau belum diunggah.' : 'Gagal membuka berkas.');
+      }
+      preview.location.replace(data.url);
+    } catch (err: unknown) {
+      preview.close();
+      m3Toast.error(err instanceof Error ? err.message : 'Gagal membuka berkas.');
+    }
+  };
+
+  const handleOpenReceipt = async (orderId: string) => {
+    try {
+      setLoadingReceipt(true);
+      setShowDeviceInfo(false);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/orders/${orderId}/receipt`, { headers });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat rincian pesanan.');
+      setActiveReceipt(data);
+    } catch (err: unknown) {
+      m3Toast.error(err instanceof Error ? err.message : 'Gagal memuat rincian pesanan.');
+    } finally {
+      setLoadingReceipt(false);
+    }
+  };
+
+  const executeAdminAction = async (
+    order: Order,
+    action: AdminAction,
+    extraBody?: Record<string, unknown>
+  ) => {
+    try {
+      setProcessingOrderId(order.id);
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/orders/${order.id}/action`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: proofOrderId, type: 'payment_proof' }),
+        headers,
+        body: JSON.stringify({
+          action,
+          expectedVersion: (order as Order & { version?: number }).version,
+          ...extraBody,
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data?.error || 'Gagal menghapus bukti pembayaran');
+        throw new Error(data.error || 'Tindakan gagal dijalankan.');
       }
-      toast({ title: 'Bukti pembayaran dihapus', description: 'Bukti pembayaran berhasil dihapus dari storage' });
-      await refreshOrders();
-      setProofModalOpen(false);
-      setProofOrderId(null);
+      m3Toast.success('Status pesanan diperbarui.');
+      await Promise.all([fetchOrders(), fetchSummary()]);
+      setConfirmModal(null);
+      setRejectReason('');
+      setConfirmChecked(false);
     } catch (err: unknown) {
-      console.error('Delete payment proof error:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      toast({ title: 'Gagal', description: message || 'Tidak dapat menghapus bukti pembayaran', variant: 'destructive' });
+      m3Toast.error(err instanceof Error ? err.message : 'Tindakan gagal dijalankan.');
     } finally {
-      setProofDeleting(false);
+      setProcessingOrderId(null);
     }
   };
 
-  const requestDeleteFile = (id: string) => {
-    setDeleteTargetId(id);
-    // Open modal on next tick to avoid immediate click on the confirm button
-    setTimeout(() => setDeleteModalOpen(true), 0);
-  };
+  const todayJakarta = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(
+    new Date()
+  );
+  const totalPages = Math.max(1, Math.ceil(totalOrders / pageSize));
+  const selectedWorker = workers.find((w) => w.id === selectedWorkerId);
+  const hasActiveWorker = workers.some((w) => w.enabled);
 
-  const confirmDeleteFile = async () => {
-    if (!deleteTargetId) return setDeleteModalOpen(false);
-    setDeleting(true);
-    try {
-      const res = await fetch('/api/delete-file', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: deleteTargetId }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Gagal menghapus file');
-      }
-      toast({ title: 'File dihapus', description: 'File berhasil dihapus dari storage' });
-      await refreshOrders();
-      setDeleteModalOpen(false);
-      setDeleteTargetId(null);
-    } catch (err: unknown) {
-      console.error('Delete file error:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      toast({ title: 'Gagal', description: message || 'Tidak dapat menghapus file', variant: 'destructive' });
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const requestCancelOrder = (id: string) => {
-    setCancelTargetId(id);
-    setTimeout(() => setCancelModalOpen(true), 0);
-  };
-
-  const confirmCancelOrder = async () => {
-    if (!cancelTargetId) return setCancelModalOpen(false);
-    setCancelling(true);
-    try {
-      // capture previous status for undo
-      const order = orders.find((o) => o.id === cancelTargetId);
-      const prevStatus = order?.status || 'pending';
-
-      const ok = await updateOrderStatus(cancelTargetId, 'cancelled');
-
-      if (!ok) {
-        // update failed; keep modal open and let the toast from updateOrderStatus explain the error
-        setCancelling(false);
-        return;
-      }
-
-      // show toast with undo action
-      toast({
-        title: 'Pesanan dibatalkan',
-        variant: 'destructive',
-        action: (
-          <ToastAction altText="Undo" onClick={async () => {
-            // revert status
-            try {
-              const rev = await updateOrderStatus(cancelTargetId, prevStatus as OrderStatus); // prevStatus is one of OrderStatus types
-              if (rev) {
-                await refreshOrders();
-                toast({ title: 'Undo: Pesanan dipulihkan', description: `Status dikembalikan ke ${prevStatus}` });
-              } else {
-                toast({ title: 'Gagal', description: 'Tidak dapat memulihkan status', variant: 'destructive' });
-              }
-            } catch (e) {
-              toast({ title: 'Gagal', description: 'Tidak dapat memulihkan status', variant: 'destructive' });
-            }
-          }}>
-            Undo
-          </ToastAction>
-        ),
-      });
-
-      await refreshOrders();
-      setCancelModalOpen(false);
-      setCancelTargetId(null);
-    } catch (err: unknown) {
-      console.error('Cancel order error:', err);
-      const message = err instanceof Error ? err.message : String(err);
-      toast({ title: 'Gagal', description: message || 'Tidak dapat membatalkan pesanan', variant: 'destructive' });
-    } finally {
-      setCancelling(false);
-    }
-  };
+  const statusChips = [
+    { key: 'all', label: COPY_PAGES.admin.text009 },
+    { key: 'pending_verification', label: COPY_PAGES.admin.text010 },
+    { key: 'approved', label: COPY_PAGES.admin.text011 },
+    { key: 'delivered', label: COPY_PAGES.admin.text012 },
+    { key: 'cancelled', label: COPY_PAGES.admin.text013 },
+  ];
 
   return (
-    <PageTransition>
-      <div className="min-h-full py-8 px-4">
-        <div className="container mx-auto">
+    <div className="max-w-[1200px] mx-auto page-padding pt-6 md:pt-8 page-bottom">
+      {/* Header */}
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-headlineMedium font-display text-[var(--md-sys-color-on-surface)]">
+            {COPY_PAGES.admin.text002}
+          </h1>
+          <p className="text-bodyMedium text-[var(--md-sys-color-on-surface-variant)] mt-1">
+            {COPY_PAGES.admin.text004}
+          </p>
+        </div>
 
-          {/* Delete confirmation modal */}
-          <Dialog open={deleteModalOpen} onOpenChange={setDeleteModalOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Hapus file</DialogTitle>
-                <DialogDescription>
-                  Hapus file terkait pesanan ini sekarang? Tindakan ini tidak dapat dibatalkan.
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
-                <div className="flex gap-2">
-                  <Button variant="outline" onClick={() => { setDeleteModalOpen(false); setDeleteTargetId(null); }}>
-                    Batal
-                  </Button>
-                  <Button variant="destructive" onClick={confirmDeleteFile} disabled={deleting}>
-                    {deleting ? 'Menghapus...' : 'Hapus file'}
-                  </Button>
-                </div>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="summary-date"
+              className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)]"
+            >
+              {COPY_PAGES.admin.text003}
+            </label>
+            <input
+              id="summary-date"
+              type="date"
+              value={summaryDate}
+              onChange={(e) => setSummaryDate(e.target.value)}
+              className="h-10 px-3 rounded-lg border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium text-[var(--md-sys-color-on-surface)]"
+            />
+          </div>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              fetchOrders();
+              fetchSummary();
+              fetchWorkers();
+            }}
+            disabled={loading}
+          >
+            <ArrowsClockwise className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            Muat ulang
+          </Button>
+        </div>
+      </header>
 
-          {/* Cancel confirmation modal */}
-          <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Batalkan pesanan</DialogTitle>
-                <DialogDescription>
-                  Apakah Anda yakin ingin membatalkan pesanan ini? Pesanan yang dibatalkan tidak akan diproses.
-                </DialogDescription>
-              </DialogHeader>
-              <DialogFooter>
-                <div className="flex gap-2">
-                  <Button variant="outline" onClick={() => { setCancelModalOpen(false); setCancelTargetId(null); }}>
-                    Batal
-                  </Button>
-                  <Button variant="destructive" onClick={confirmCancelOrder} disabled={cancelling}>
-                    {cancelling ? 'Membatalkan...' : 'Batalkan pesanan'}
-                  </Button>
-                </div>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+      {IS_SIMULATION && (
+        <div
+          role="status"
+          className="mt-6 md:mt-8 flex items-start gap-2.5 p-4 rounded-2xl bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] text-bodySmall w-full"
+        >
+          <Info className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{COPY_SIMULATION_DISCLOSURE}</span>
+        </div>
+      )}
 
-          {/* Visual Audit Modal */}
-          <Dialog open={auditModalOpen} onOpenChange={setAuditModalOpen}>
-            <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Visual Audit: {auditOrder?.file_name}</DialogTitle>
-                <DialogDescription>
-                  Pratinjau struktur dokumen berdasarkan spesifikasi yang diminta pengguna.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="py-4 flex flex-col items-center">
-                {auditOrder?.file_url ? (
-                  <div className="w-full h-[60vh] bg-muted/10 rounded-xl border overflow-hidden relative">
-                    <LivePDFPreview
-                      fileUrl={auditOrder.file_url}
-                      colorMode={auditOrder.color_mode}
-                      layout={auditOrder.layout || '1-up'}
-                      scaleMode={auditOrder.scale_mode || 'fit'}
-                      orientation={auditOrder.orientation || 'portrait'}
-                      paperSize={auditOrder.paper_size}
-                      actualPages={auditOrder.actual_pages}
-                      claimedPages={auditOrder.pages}
-                    />
-                  </div>
+      {/* Summary Section: ONE card with 3 metric columns separated by 24px */}
+      <section tabIndex={-1} id="summary" aria-label={COPY_PAGES.admin.text003} className="scroll-mt-24 mt-6">
+        {summaryError ? (
+          <div className="rounded-2xl border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 flex items-center justify-between gap-4">
+            <span className="text-bodyMedium text-[var(--md-sys-color-error)]">
+              {COPY_PAGES.admin.text021}
+            </span>
+            <Button variant="ghost" onClick={fetchSummary}>
+              Coba lagi
+            </Button>
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div className="space-y-2">
+              <p className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)]">
+                {COPY_PAGES.admin.text005}
+              </p>
+              <p className="text-headlineSmall font-display tabular-nums text-[var(--md-sys-color-on-surface)]">
+                {summary ? <CountUp value={summary.orderCount} duration={0.6} /> : '—'}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)]">
+                {COPY_PAGES.admin.text006}
+              </p>
+              <p className="text-headlineSmall font-display tabular-nums text-[var(--md-sys-color-on-surface)]">
+                {summary ? <CountUp value={summary.pages} duration={0.6} /> : '—'}
+              </p>
+              <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] max-w-[40ch]">
+                {COPY_PAGES.admin.text024}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)]">
+                {COPY_PAGES.admin.text007}
+              </p>
+              <p className="text-headlineSmall font-display tabular-nums text-[var(--md-sys-color-on-surface)]">
+                {summary ? (
+                  <CountUp
+                    value={summary.revenueVerified}
+                    duration={0.6}
+                    formatter={(n) => `Rp ${Math.round(n).toLocaleString('id-ID')}`}
+                  />
                 ) : (
-                  <div className="py-12 text-center text-muted-foreground">
-                    URL file tidak tersedia untuk pratinjau.
+                  '—'
+                )}
+              </p>
+              <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] max-w-[40ch]">
+                {summaryDate === todayJakarta ? COPY_PAGES.admin.text022 : COPY_PAGES.admin.text023}
+              </p>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Filter Card: 2-row grid with 16px gaps */}
+      <section tabIndex={-1} id="workers" className="scroll-mt-24 mt-8 rounded-2xl bg-[var(--md-sys-color-surface-container-low)] border border-[var(--md-sys-color-outline-variant)] p-4 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-start">
+          <div className="flex-1 space-y-1.5">
+            <label
+              htmlFor="admin-search-input"
+              className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5"
+            >
+              <MagnifyingGlass className="w-4 h-4" />
+              {COPY_PAGES.admin.text072}
+            </label>
+            <input
+              id="admin-search-input"
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setDebouncedQuery(searchQuery);
+                  setPage(1);
+                }
+              }}
+              placeholder={COPY_PAGES.admin.text008}
+              className="w-full h-12 px-4 rounded-xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium"
+            />
+          </div>
+
+          <div className="w-full lg:w-[320px] space-y-1.5">
+            <label
+              htmlFor="worker-select"
+              className="text-labelMedium text-[var(--md-sys-color-on-surface-variant)] flex items-center gap-1.5"
+            >
+              <Printer className="w-4 h-4" />
+              {COPY_PAGES.admin.text016}
+            </label>
+            <select
+              id="worker-select"
+              value={selectedWorkerId}
+              onChange={(e) => setSelectedWorkerId(e.target.value)}
+              className="w-full h-12 px-3 rounded-lg border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium text-[var(--md-sys-color-on-surface)]"
+            >
+              <option value="">{COPY_PAGES.admin.text025}</option>
+              {workers.map((w) => (
+                <option key={w.id} value={w.id} disabled={!w.enabled}>
+                  {formatWorkerOption(w)}
+                </option>
+              ))}
+            </select>
+            {!hasActiveWorker && (
+              <p className="text-bodySmall text-[var(--md-sys-color-error)]">
+                {COPY_PAGES.admin.text029}
+              </p>
+            )}
+            {selectedWorker?.printerKey.toLowerCase().includes('fake') && (
+              <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+                {COPY_PAGES.admin.text031}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Status Chips */}
+        <div className="flex flex-wrap items-center gap-2">
+          {statusChips.map((chip) => (
+            <button type="button"
+              key={chip.key}
+              className={`px-3 py-1.5 rounded-full text-sm font-medium border ${statusFilter === chip.key ? "bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] border-transparent" : "border-[var(--md-sys-color-outline)] text-[var(--md-sys-color-on-surface-variant)]"}`}
+              onClick={() => {
+                setStatusFilter(chip.key);
+                setPage(1);
+              }}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Date Range Filters */}
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div>
+              <label
+                htmlFor="filter-from"
+                className="block text-labelSmall text-[var(--md-sys-color-on-surface-variant)] mb-1"
+              >
+                Dari tanggal
+              </label>
+              <input
+                id="filter-from"
+                type="date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="h-10 px-3 rounded-lg border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="filter-to"
+                className="block text-labelSmall text-[var(--md-sys-color-on-surface-variant)] mb-1"
+              >
+                Sampai tanggal
+              </label>
+              <input
+                id="filter-to"
+                type="date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="h-10 px-3 rounded-lg border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium"
+              />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAppliedFromDate(fromDate);
+                setAppliedToDate(toDate);
+                setPage(1);
+              }}
+            >
+              <CalendarBlank className="w-4 h-4" />
+              {COPY_PAGES.admin.text014}
+            </Button>
+            {(appliedFromDate || appliedToDate || searchQuery || statusFilter !== 'all') && (
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setFromDate('');
+                  setToDate('');
+                  setAppliedFromDate('');
+                  setAppliedToDate('');
+                  setSearchQuery('');
+                  setDebouncedQuery('');
+                  setStatusFilter('all');
+                  setPage(1);
+                }}
+              >
+                {COPY_PAGES.admin.text015}
+              </Button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Orders List */}
+      <section tabIndex={-1} id="orders" className="scroll-mt-24 mt-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <p className="text-labelLarge text-[var(--md-sys-color-on-surface-variant)]">
+            {formatCopy(COPY_PAGES.admin.text017, { total: totalOrders })}
+          </p>
+        </div>
+
+        {error && (
+          <div className="p-4 text-[var(--md-sys-color-error)] text-bodyMedium">
+            {error}
+          </div>
+        )}
+
+        {!loading && orders.length === 0 ? (
+          <div className="p-8 text-center space-y-2">
+            <p className="text-titleMedium text-[var(--md-sys-color-on-surface)]">
+              {COPY_PAGES.admin.text019}
+            </p>
+            <p className="text-bodyMedium text-[var(--md-sys-color-on-surface-variant)]">
+              {COPY_PAGES.admin.text020}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {orders.map((order) => {
+              const isBusy = processingOrderId === order.id;
+              const isPendingPayment =
+                order.status === 'pending_verification' && order.payment_status !== 'verified';
+              const canApprove =
+                order.status === 'pending_verification' &&
+                order.payment_status === 'verified' &&
+                Boolean(selectedWorkerId) &&
+                Boolean(selectedWorker?.enabled);
+              const canDeliver = order.status === 'approved';
+              const canCancel =
+                order.status !== 'cancelled' && order.status !== 'delivered';
+
+              return (
+                <div key={order.id} className="rounded-2xl bg-[var(--md-sys-color-surface-container-low)] p-6 space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-mono text-[22px] leading-7 font-bold tracking-tight text-[var(--md-sys-color-primary)]">
+                          {(order as Order & { pickupCode?: string; pickup_code?: string }).pickupCode || (order as Order & { pickup_code?: string }).pickup_code || order.id.slice(0, 8)}
+                        </span>
+                        <span className="text-[16px] font-semibold text-[var(--md-sys-color-on-surface)]">
+                          {order.customer_name}
+                        </span>
+                      </div>
+                      <p className="text-[14px] text-[var(--md-sys-color-on-surface-variant)]">
+                        {(order as Order & { contact?: string; customer_contact?: string }).contact || (order as Order & { customer_contact?: string }).customer_contact || '—'} · {formatWib(order.created_at)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col sm:items-end gap-1">
+                      <span className="text-labelSmall px-2 py-1 rounded-full bg-[var(--md-sys-color-surface-container-high)]">{order.memberStatus === 'verified' ? 'Anggota ARSC' : order.memberStatus === 'guest' || !order.memberStatus ? 'Tamu' : 'Status anggota belum terverifikasi'}</span>
+                      <span className="text-labelSmall">Pembayaran: {order.payment_status === 'verified' ? 'Terverifikasi' : order.payment_status === 'rejected' ? 'Ditolak' : 'Menunggu verifikasi'}</span>
+                      <AnimatePresence mode="wait">
+                        <motion.span
+                          key={order.status}
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          exit={{ opacity: 0 }}
+                          transition={m3Transition('effectsFast', false)}
+                        >
+                          <StatusBadge status={order.status} />
+                        </motion.span>
+                      </AnimatePresence>
+                      <span className="text-[24px] leading-8 font-bold tabular-nums text-[var(--md-sys-color-on-surface)]">
+                        Rp {order.amount_due.toLocaleString('id-ID')}
+                      </span>
+                    </div>
                   </div>
-                )}
 
-                {/* Specs Summary row */}
-                {auditOrder && (
-                  <div className="w-full mt-4 p-4 rounded-xl bg-muted/30 border grid grid-cols-2 lg:grid-cols-4 gap-4 text-sm text-center">
-                    <div>
-                      <span className="text-muted-foreground block text-xs">Orientasi</span>
-                      <span className="font-medium capitalize">{auditOrder.orientation || 'Portrait'}</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground block text-xs">Layout</span>
-                      <span className="font-medium">{auditOrder.layout || '1-up'}</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground block text-xs">Skala</span>
-                      <span className="font-medium capitalize">{auditOrder.scale_mode || 'Fit'}</span>
-                    </div>
-                    <div>
-                      <span className="text-muted-foreground block text-xs">Kertas</span>
-                      <span className="font-medium">{auditOrder.paper_size}</span>
-                    </div>
-                  </div>
-                )}
+                  <p className="text-bodyMedium text-[var(--md-sys-color-on-surface-variant)]">
+                    {formatCopy(COPY_PAGES.admin.text032, {
+                      pages: order.pages,
+                      copies: order.copies,
+                      color: order.color_mode === 'color' ? 'Berwarna' : 'Hitam putih',
+                      paper: order.paper_size,
+                    })}
+                  </p>
 
-                {auditOrder?.user_note && (
-                  <div className="w-full mt-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20 text-sm">
-                    <span className="font-semibold text-amber-600 block mb-1">Catatan Pengguna:</span>
-                    <p className="text-amber-700 whitespace-pre-wrap">{auditOrder.user_note}</p>
-                  </div>
-                )}
-              </div>
-              <DialogFooter>
-                <Button variant="outline" onClick={() => setAuditModalOpen(false)}>
-                  Tutup
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-
-          {/* Payment proof modal */}
-          <Dialog open={proofModalOpen} onOpenChange={setProofModalOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Bukti Pembayaran</DialogTitle>
-                <DialogDescription>Preview dan unduh bukti pembayaran</DialogDescription>
-                <DeletionTimer expiresAt={proofExpiresAt} />
-              </DialogHeader>
-
-              <div className="py-4">
-                {proofUrl ? (
-                  // Detect file type by extension and show preview for images, link for PDFs, or download link for others
-                  (() => {
-                    const lower = proofUrl.toLowerCase();
-                    const isPdf = lower.endsWith('.pdf');
-                    const isImage = /\.(png|jpe?g|webp|svg|tiff?|gif)$/.test(lower);
-
-                    // programmatic download helper (we keep this inline to have access to proofUrl)
-                    const downloadProof = async (url: string) => {
-                      try {
-                        const res = await fetch(url);
-                        if (!res.ok) throw new Error('Network response was not ok');
-                        const blob = await res.blob();
-                        const contentDisposition = res.headers.get('content-disposition');
-                        let filename = 'bukti';
-                        if (contentDisposition) {
-                          const match = /filename\*=UTF-8''(.+)|filename="?([^";]+)"?/.exec(contentDisposition);
-                          if (match) filename = decodeURIComponent(match[1] || match[2]);
-                        } else {
-                          try {
-                            const urlObj = new URL(url);
-                            filename = decodeURIComponent(urlObj.pathname.split('/').pop() || filename);
-                          } catch (e) {
-                            console.warn('Failed to derive filename from proof URL', e);
-                          }
-                        }
-
-                        const blobUrl = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = blobUrl;
-                        a.download = filename;
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        URL.revokeObjectURL(blobUrl);
-                      } catch (err) {
-                        window.open(url, '_blank');
-                      }
-                    };
-
-                    if (isPdf) {
-                      return (
-                        <button className="text-primary underline" onClick={() => downloadProof(proofUrl)}>
-                          Buka PDF bukti pembayaran
-                        </button>
-                      );
-                    }
-                    if (isImage) {
-                      return (
-                        <div className="w-full h-96 flex items-center justify-center bg-muted/10 rounded-md p-4">
-                          <img src={proofUrl} alt="Bukti pembayaran" className="max-h-full object-contain" />
-                        </div>
-                      );
-                    }
-                    // Fallback: provide a download/open link
-                    return (
-                      <button className="text-primary underline" onClick={() => downloadProof(proofUrl)}>
-                        Buka/Unduh bukti pembayaran
-                      </button>
-                    );
-                  })()
-                ) : (
-                  <p className="text-muted-foreground">Tidak ada bukti pembayaran</p>
-                )}
-
-                {/* Show helpful note only when no timer is scheduled (the timer is displayed in the header) */}
-                {proofUrl && !proofExpiresAt && (
-                  <p className="text-sm text-muted-foreground mt-2">Jadwal penghapusan belum diatur. Penghapusan akan dihitung saat pesanan ditandai sebagai Diambil atau Dibatalkan.</p>
-                )}
-              </div>
-
-              <DialogFooter>
-                <div className="flex gap-2">
-                  {proofUrl && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--md-sys-color-outline-variant)]">
                     <Button
                       variant="outline"
-                      onClick={async () => {
-                        try {
-                          // reuse the download helper logic - fetch blob and download
-                          const res = await fetch(proofUrl);
-                          if (!res.ok) throw new Error('Network response was not ok');
-                          const blob = await res.blob();
-                          const contentDisposition = res.headers.get('content-disposition');
-                          let filename = 'bukti';
-                          if (contentDisposition) {
-                            const match = /filename\*=UTF-8''(.+)|filename="?([^";]+)"?/.exec(contentDisposition);
-                            if (match) filename = decodeURIComponent(match[1] || match[2]);
-                          } else {
-                            try {
-                              const urlObj = new URL(proofUrl);
-                              filename = decodeURIComponent(urlObj.pathname.split('/').pop() || filename);
-                            } catch (e) {
-                              console.warn('Failed to derive filename from proof URL', e);
-                            }
-                          }
-
-                          const blobUrl = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = blobUrl;
-                          a.download = filename;
-                          document.body.appendChild(a);
-                          a.click();
-                          a.remove();
-                          URL.revokeObjectURL(blobUrl);
-                        } catch (err) {
-                          window.open(proofUrl, '_blank');
-                        }
-                      }}
+                      onClick={() => handleOpenFile(order.id, 'document')}
                     >
-                      Unduh
+                      <FileText className="w-4 h-4" />
+                      {COPY_PAGES.admin.text033}
                     </Button>
-                  )}
-                  <Button variant="destructive" onClick={confirmDeletePaymentProof} disabled={proofDeleting}>{proofDeleting ? 'Menghapus...' : 'Hapus bukti'}</Button>
-                </div>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-          {/* Header */}
-          <FadeInUp className="mb-6 sm:mb-8">
-            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <motion.div
-                  initial={{ scale: 0 }}
-                  animate={{ scale: 1 }}
-                  transition={{ type: "spring", bounce: 0.5 }}
-                  className="h-10 w-10 sm:h-14 sm:w-14 rounded-xl sm:rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center shadow-lg"
-                >
-                  <Shield className="h-5 w-5 sm:h-7 sm:w-7 text-white" />
-                </motion.div>
-                <div>
-                  <h1 className="text-xl sm:text-3xl font-bold text-foreground md:text-4xl tracking-tight">
-                    Dashboard Admin
-                  </h1>
-                  <div className="mt-1 text-sm sm:text-base text-muted-foreground flex items-center gap-2 flex-wrap">
-                    <span className="truncate max-w-[200px] sm:max-w-none">{user ? `${user.email}` : 'Kelola pesanan cetak dokumen'}</span>
-                    {demoMode && <Badge variant="outline">Demo</Badge>}
-                  </div>
-                </div>
-              </div>
-              <div className="flex gap-2 self-end sm:self-auto">
-                <Tooltip>
-                  <TooltipTrigger asChild>
+
                     <Button
-                      size="sm"
-                      onClick={async () => {
-                        const now = Date.now();
-                        if (refreshing) return;
-                        if (lastClickRef.current && now - lastClickRef.current < 1000) return; // 1s debounce
-                        lastClickRef.current = now;
-
-                        setRefreshing(true);
-                        try {
-                          await refreshOrders();
-                          if ((error as string | null)) {
-                            toast({ title: 'Gagal', description: error as string, variant: 'destructive' });
-                          } else {
-                            toast({ title: 'Sukses', description: 'Status antrean diperbarui' });
-                          }
-                        } catch (err) {
-                          toast({ title: 'Gagal', description: 'Terjadi kesalahan saat menyegarkan', variant: 'destructive' });
-                        } finally {
-                          setRefreshing(false);
-                        }
-                      }}
-                      aria-label="Segarkan antrean"
-                      disabled={refreshing}
+                      variant="outline"
+                      onClick={() => handleOpenFile(order.id, 'proof')}
                     >
-                      {refreshing ? (
-                        <motion.div
-                          animate={{ rotate: 360 }}
-                          transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                          className="mr-2"
-                        >
-                          <RefreshCw className="h-4 w-4" />
-                        </motion.div>
-                      ) : (
-                        <RefreshCw className="mr-2 h-4 w-4" />
-                      )}
-                      {refreshing ? 'Menyegarkan...' : 'Segarkan'}
+                      <ImageIcon className="w-4 h-4" />
+                      {COPY_PAGES.admin.text034}
                     </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Segarkan status antrean</TooltipContent>
-                </Tooltip>
 
-                <motion.div whileHover={{ scale: 1.02 }} whileTap={{ scale: 0.98 }}>
-                  <Button variant="outline" onClick={handleLogout} className="rounded-xl">
-                    <LogOut className="mr-2 h-4 w-4" />
-                    Logout
-                  </Button>
-                </motion.div>
-              </div>
-            </div>
-          </FadeInUp>
+                    <Button
+                      variant="ghost"
+                      onClick={() => handleOpenReceipt(order.id)}
+                      disabled={loadingReceipt}
+                    >
+                      <Receipt className="w-4 h-4" />
+                      {COPY_PAGES.admin.text035}
+                    </Button>
 
-          {/* Stats Cards */}
-          <StaggerContainer className="mb-6 sm:mb-8 grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-            {/* Total Pesanan */}
-            <StaggerItem>
-              <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }}>
-                <Card className="p-4 sm:p-6 border-border/50 shadow-smooth bg-gradient-to-br from-primary/10 to-primary/5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs sm:text-sm text-muted-foreground">Total Pesanan</p>
-                      <motion.p
-                        key={orders.length}
-                        initial={{ scale: 0.5, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="text-2xl sm:text-3xl font-bold text-primary"
-                      >
-                        {orders.length}
-                      </motion.p>
-                    </div>
-                    <div className="rounded-lg sm:rounded-xl bg-primary/10 p-2 sm:p-3">
-                      <TrendingUp className="h-4 w-4 sm:h-6 sm:w-6 text-primary" />
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
-            </StaggerItem>
+                    <div className="flex-1" />
 
-            {/* Menunggu */}
-            <StaggerItem>
-              <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }}>
-                <Card className="p-4 sm:p-6 border-border/50 shadow-smooth bg-gradient-to-br from-yellow-500/10 to-yellow-500/5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs sm:text-sm text-muted-foreground">Menunggu</p>
-                      <motion.p
-                        key={orders.filter((o) => o.status === "pending").length}
-                        initial={{ scale: 0.5, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="text-2xl sm:text-3xl font-bold text-yellow-600"
-                      >
-                        {orders.filter((o) => o.status === "pending").length}
-                      </motion.p>
-                    </div>
-                    <div className="rounded-lg sm:rounded-xl bg-yellow-500/10 p-2 sm:p-3">
-                      <Clock className="h-4 w-4 sm:h-6 sm:w-6 text-yellow-600" />
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
-            </StaggerItem>
+                    {isPendingPayment && (
+                      <>
+                        <Button
+                          variant="ghost"
+                          onClick={() => setConfirmModal({ type: 'reject', order })}
+                          disabled={isBusy}
+                        >
+                          <XCircle className="w-4 h-4" />
+                          {COPY_PAGES.admin.text045}
+                        </Button>
+                        <Button
+                          variant="default"
+                          onClick={() => setConfirmModal({ type: 'verify', order })}
+                          disabled={isBusy}
+                        >
+                          <CheckCircle className="w-4 h-4" />
+                          {COPY_PAGES.admin.text038}
+                        </Button>
+                      </>
+                    )}
 
-            {/* Sedang Dicetak */}
-            <StaggerItem>
-              <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }}>
-                <Card className="p-4 sm:p-6 border-border/50 shadow-smooth bg-gradient-to-br from-blue-500/10 to-blue-500/5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs sm:text-sm text-muted-foreground">Sedang Dicetak</p>
-                      <motion.p
-                        key={orders.filter((o) => o.status === "printing").length}
-                        initial={{ scale: 0.5, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="text-2xl sm:text-3xl font-bold text-blue-600"
-                      >
-                        {orders.filter((o) => o.status === "printing").length}
-                      </motion.p>
-                    </div>
-                    <div className="rounded-lg sm:rounded-xl bg-blue-500/10 p-2 sm:p-3">
-                      <Printer className="h-4 w-4 sm:h-6 sm:w-6 text-blue-600" />
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
-            </StaggerItem>
-
-            {/* Selesai */}
-            <StaggerItem>
-              <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }}>
-                <Card className="p-4 sm:p-6 border-border/50 shadow-smooth bg-gradient-to-br from-green-500/10 to-green-500/5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs sm:text-sm text-muted-foreground">Selesai</p>
-                      <motion.p
-                        key={orders.filter((o) => o.status === "completed").length}
-                        initial={{ scale: 0.5, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="text-2xl sm:text-3xl font-bold text-green-600"
-                      >
-                        {orders.filter((o) => o.status === "completed").length}
-                      </motion.p>
-                    </div>
-                    <div className="rounded-lg sm:rounded-xl bg-green-500/10 p-2 sm:p-3">
-                      <CheckCircle className="h-4 w-4 sm:h-6 sm:w-6 text-green-600" />
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
-            </StaggerItem>
-
-            {/* Diambil */}
-            <StaggerItem>
-              <motion.div whileHover={{ y: -4, scale: 1.02 }} transition={{ duration: 0.2 }}>
-                <Card className="p-4 sm:p-6 border-border/50 shadow-smooth bg-gradient-to-br from-indigo-500/10 to-indigo-500/5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-xs sm:text-sm text-muted-foreground">Diambil</p>
-                      <motion.p
-                        key={orders.filter((o) => o.status === "delivered").length}
-                        initial={{ scale: 0.5, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="text-2xl sm:text-3xl font-bold text-indigo-600"
-                      >
-                        {orders.filter((o) => o.status === "delivered").length}
-                      </motion.p>
-                    </div>
-                    <div className="rounded-lg sm:rounded-xl bg-indigo-500/10 p-2 sm:p-3">
-                      <Home className="h-4 w-4 sm:h-6 sm:w-6 text-indigo-600" />
-                    </div>
-                  </div>
-                </Card>
-              </motion.div>
-            </StaggerItem>
-          </StaggerContainer>
-
-          {/* Orders Table */}
-          <FadeInUp delay={0.2}>
-            {/* Mobile Card View */}
-            <div className="block lg:hidden space-y-3">
-              <div className="p-3 sm:p-4 border-b border-border bg-muted/30 rounded-t-lg">
-                <h2 className="font-semibold text-sm sm:text-base">Daftar Pesanan</h2>
-              </div>
-
-              {loading ? (
-                <Card className="p-6 text-center">
-                  <motion.div
-                    animate={{ rotate: 360 }}
-                    transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                    className="inline-block"
-                  >
-                    <RefreshCw className="h-6 w-6 text-primary mx-auto mb-2" />
-                  </motion.div>
-                  <p className="text-sm text-muted-foreground">Memuat pesanan...</p>
-                </Card>
-              ) : orders.length === 0 ? (
-                <Card className="p-6 text-center">
-                  <div className="h-12 w-12 mx-auto mb-3 rounded-xl bg-muted flex items-center justify-center">
-                    <Printer className="h-6 w-6 text-muted-foreground" />
-                  </div>
-                  <p className="text-sm text-muted-foreground">Belum ada pesanan</p>
-                </Card>
-              ) : (
-                orders.map((order, index) => (
-                  <motion.div
-                    key={order.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: index * 0.03 }}
-                  >
-                    <Card className="p-3 sm:p-4">
-                      {/* Header: Name + Status */}
-                      <div className="flex items-start justify-between gap-2 mb-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="font-medium truncate">{order.customer_name}</p>
-                          <p className="text-xs text-muted-foreground truncate">{order.contact}</p>
-                        </div>
-                        <StatusBadge status={order.status} />
-                      </div>
-
-                      {/* Details Grid */}
-                      <div className="grid grid-cols-2 gap-2 text-xs mb-3">
-                        <div>
-                          <span className="text-muted-foreground">File:</span>
-                          <p className="font-medium truncate">{order.file_name}</p>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Mode:</span>
-                          <div><ColorModeBadge mode={order.color_mode} /></div>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Halaman:</span>
-                          <p className="font-medium">
-                            {`${order.pages ?? 1} x ${order.copies} = ${(order.pages ?? 1) * order.copies}`}
-                            {order.actual_pages && order.actual_pages !== order.pages && (
-                              <span className="text-destructive ml-1 block text-[10px] sm:inline sm:text-xs">
-                                (Asli: {order.actual_pages}) ⚠️
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Print Specs:</span>
-                          <p className="font-medium">{order.paper_size} • {order.orientation === 'landscape' ? 'Lansekap' : 'Potret'}</p>
-                          <p className="text-muted-foreground text-[10px] mt-0.5">{order.layout || '1-up'} • {order.scale_mode || 'fit'}</p>
-                        </div>
-                      </div>
-
-                      {order.user_note && (
-                        <div className="bg-amber-500/10 border border-amber-500/20 p-2 rounded text-xs text-amber-700 mb-3">
-                          <span className="font-semibold">Catatan:</span> {order.user_note}
-                        </div>
+                    {order.status === 'pending_verification' &&
+                      order.payment_status === 'verified' && (
+                        <Button
+                          variant="default"
+                          onClick={() => setConfirmModal({ type: 'approve', order })}
+                          disabled={isBusy || !canApprove}
+                        >
+                          <ShieldCheck className="w-4 h-4" />
+                          {COPY_PAGES.admin.text039}
+                        </Button>
                       )}
 
-                      <div className="text-xs text-muted-foreground mb-3">
-                        {formatDistanceToNow(new Date(order.created_at), { addSuffix: true, locale: idLocale })}
-                      </div>
+                    {canDeliver && (
+                      <Button
+                        variant="default"
+                        onClick={() => {
+                          setConfirmChecked(false);
+                          setConfirmModal({ type: 'deliver', order });
+                        }}
+                        disabled={isBusy}
+                      >
+                        <CheckCircle className="w-4 h-4" />
+                        Konfirmasi penyerahan
+                      </Button>
+                    )}
 
-                      {/* Actions */}
-                      <div className="flex flex-wrap gap-2">
-                        {/* Visual Audit */}
-                        {order.file_url && (
-                          <Button size="sm" variant="outline" className="h-7 text-xs border-primary/20 bg-primary/5 text-primary hover:bg-primary/10" onClick={() => openAuditModal(order)}>
-                            <Eye className="h-3 w-3 mr-1" /> Audit
-                          </Button>
-                        )}
+                    {order.status === 'approved' && (
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setConfirmChecked(false);
+                          setConfirmModal({ type: 'reprint', order });
+                        }}
+                        disabled={isBusy}
+                      >
+                        <ArrowCounterClockwise className="w-4 h-4" />
+                        {COPY_PAGES.admin.text037}
+                      </Button>
+                    )}
 
-                        {/* File actions */}
-                        {order.file_deleted || !order.file_url ? (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1"><XCircle className="h-3 w-3" /> File dihapus</span>
-                        ) : (
-                          <DownloadWithCountdown fileUrl={order.file_url} expiresAt={order.file_expires_at} />
-                        )}
+                    {canCancel && (
+                      <Button
+                        variant="ghost"
+                        onClick={() => setConfirmModal({ type: 'cancel', order })}
+                        disabled={isBusy}
+                      >
+                        <Prohibit className="w-4 h-4" />
+                        {COPY_PAGES.admin.text036}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
-                        {/* Payment proof */}
-                        {!order.payment_proof_deleted && order.payment_proof_url && (
-                          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => openProofModal(order)}>
-                            <FileText className="h-3 w-3 mr-1" /> Bukti
-                          </Button>
-                        )}
+        {/* Pagination */}
+        <div className="flex items-center justify-between pt-2">
+          <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+            {formatCopy(COPY_PAGES.admin.text018, { page, pages: totalPages })}
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1}
+            >
+              <CaretLeft className="w-4 h-4" />
+              Sebelumnya
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages}
+            >
+              Berikutnya
+              <CaretRight className="w-4 h-4" />
+            </Button>
+          </div>
+        </div>
+      </section>
 
-                        {/* Status actions */}
-                        {order.status === "pending" && (
-                          <>
-                            <Button size="sm" className="h-7 text-xs" onClick={() => handleStatusUpdate(order.id, order.status)}>
-                              Cetak
-                            </Button>
-                            <Button size="sm" variant="outline" className="h-7 text-xs hover:!bg-destructive/90 hover:!text-destructive-foreground" onClick={() => requestCancelOrder(order.id)}>
-                              <XCircle className="h-3 w-3" />
-                            </Button>
-                          </>
-                        )}
-                        {order.status === "printing" && (
-                          <Button size="sm" className="h-7 text-xs" onClick={() => handleStatusUpdate(order.id, order.status)}>
-                            Selesai
-                          </Button>
-                        )}
-                        {order.status === "completed" && (
-                          <Button size="sm" className="h-7 text-xs" onClick={async () => {
-                            const ok = await updateOrderStatus(order.id, 'delivered');
-                            if (ok) toast({ title: 'Diambil', description: 'Pesanan ditandai sebagai diambil' });
-                            else toast({ title: 'Gagal', description: 'Tidak dapat menandai sebagai diambil', variant: 'destructive' });
-                          }}>
-                            Diambil
-                          </Button>
-                        )}
-                        {(order.status === "completed" || order.status === "delivered" || order.status === "cancelled") && (order.file_url || order.file_path) && !order.file_deleted && (
-                          <Button size="sm" variant="outline" className="h-7 text-xs hover:!bg-destructive/90 hover:!text-destructive-foreground" onClick={() => requestDeleteFile(order.id)}>
-                            <Trash className="h-3 w-3" />
-                          </Button>
-                        )}
-                      </div>
-                    </Card>
-                  </motion.div>
-                ))
+      {/* Receipt Dialog / Bottom Sheet */}
+      <M3ResponsiveDialog
+        open={Boolean(activeReceipt)}
+        onOpenChange={(open) => {
+          if (!open) setActiveReceipt(null);
+        }}
+        title="Rincian pesanan"
+      >
+        {activeReceipt && (
+          <div className="space-y-4">
+            {IS_SIMULATION && (
+              <div className="p-3 rounded-lg bg-[var(--md-sys-color-tertiary-container)] text-[var(--md-sys-color-on-tertiary-container)] text-bodySmall">
+                {COPY_SIMULATION_DISCLOSURE}
+              </div>
+            )}
+
+            <div className="p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-titleMedium font-bold">
+                  {activeReceipt.order.pickupCode}
+                </span>
+                <StatusBadge status={activeReceipt.order.status} />
+              </div>
+              <p className="text-bodyMedium font-medium">{activeReceipt.order.customerName}</p>
+              <p className="text-bodyMedium tabular-nums">
+                Rp {activeReceipt.order.amountDue.toLocaleString('id-ID')}
+              </p>
+            </div>
+
+            {activeReceipt.jobs.some((job) => job.lastErrorCode === 'PAPER_OUT') && (
+              <p role="alert" className="p-3 rounded-lg bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] text-bodySmall">
+                {COPY_PAGES.admin.text073}
+              </p>
+            )}
+
+            <div className="space-y-2">
+              <h3 className="text-titleSmall font-semibold">Riwayat proses</h3>
+              {activeReceipt.events.length === 0 ? (
+                <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+                  Belum ada catatan proses.
+                </p>
+              ) : (
+                <ul className="space-y-1.5 text-bodySmall">
+                  {activeReceipt.events.map((ev) => (
+                    <li key={ev.eventId} className="flex justify-between gap-2">
+                      <span>{formatReceiptEvent(ev.type)}</span>
+                      <span className="text-[var(--md-sys-color-on-surface-variant)]">
+                        {formatWib(ev.createdAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
 
-            {/* Desktop Table View */}
-            <Card className="shadow-smooth border-border/50 overflow-hidden hidden lg:block">
-              <div className="p-4 border-b border-border bg-muted/30">
-                <h2 className="font-semibold">Daftar Pesanan</h2>
-              </div>
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="bg-muted/20">
-                      <TableHead>Nama Pelanggan</TableHead>
-                      <TableHead>Kontak</TableHead>
-                      <TableHead>File</TableHead>
-                      <TableHead>Bukti Bayar</TableHead>
-                      <TableHead>Print Specs</TableHead>
-                      <TableHead>Salinan</TableHead>
-                      <TableHead>Halaman</TableHead>
-                      <TableHead>Waktu</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Aksi</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {loading ? (
-                      <TableRow>
-                        <TableCell colSpan={11} className="text-center py-12">
-                          <motion.div
-                            animate={{ rotate: 360 }}
-                            transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                            className="inline-block"
-                          >
-                            <RefreshCw className="h-8 w-8 text-primary mx-auto mb-3" />
-                          </motion.div>
-                          <p className="text-muted-foreground">Memuat pesanan...</p>
-                        </TableCell>
-                      </TableRow>
-                    ) : orders.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={11} className="text-center py-12">
-                          <div className="h-16 w-16 mx-auto mb-4 rounded-2xl bg-muted flex items-center justify-center">
-                            <Printer className="h-8 w-8 text-muted-foreground" />
-                          </div>
-                          <p className="text-muted-foreground">Belum ada pesanan</p>
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      orders.map((order, index) => (
-                        <motion.tr
-                          key={order.id}
-                          initial={{ opacity: 0, y: 10 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: index * 0.05 }}
-                          className="border-b border-border hover:bg-muted/30 transition-colors"
-                        >
-                          <TableCell className="font-medium">
-                            {order.customer_name}
-                          </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
-                            {order.contact}
-                          </TableCell>
-                          <TableCell className="max-w-[150px]">
-                            <div className="flex items-center gap-2">
-                              <span className="truncate">{order.file_name}</span>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowDeviceInfo((v) => !v)}
+                className="text-labelLarge text-[var(--md-sys-color-primary)] underline"
+              >
+                Informasi perangkat
+              </button>
+              {showDeviceInfo && (
+                <div className="p-3 rounded-lg bg-[var(--md-sys-color-surface-container)] text-bodySmall space-y-1">
+                  {activeReceipt.jobs.map((job) => (
+                    <div key={job.id} className="space-y-0.5">
+                      <p>Perangkat: {job.printerKey}</p>
+                      <p className="break-all">
+                        Nomor proses: {job.backendJobId || '—'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
-                              {/* Deleted file indicator */}
-                              {order.file_deleted || !order.file_url ? (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <motion.span whileHover={{ scale: 1.05 }} className="text-muted-foreground">
-                                      <XCircle className="h-4 w-4" />
-                                    </motion.span>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top">File sudah dihapus</TooltipContent>
-                                </Tooltip>
-                              ) : (
-                                // Active file with download and expiry countdown hover
-                                <DownloadWithCountdown fileUrl={order.file_url} expiresAt={order.file_expires_at} />
-                              )}
-                            </div>
-                          </TableCell>
+            <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+              Status proses belum membuktikan hasil cetak fisik. Petugas tetap perlu memeriksa
+              dokumen.
+            </p>
 
-                          {/* Payment Proof Column */}
-                          <TableCell className="max-w-[150px]">
-                            <div className="flex items-center gap-2">
-                              {order.payment_proof_deleted || !order.payment_proof_url ? (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <motion.span whileHover={{ scale: 1.05 }} className="text-muted-foreground">
-                                      <XCircle className="h-4 w-4" />
-                                    </motion.span>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top">Bukti pembayaran tidak tersedia</TooltipContent>
-                                </Tooltip>
-                              ) : (
-                                // Show button to open modal preview
-                                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button size="sm" variant="outline" className="rounded-lg" onClick={() => openProofModal(order)}>
-                                        <FileText className="h-4 w-4" />
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      <ProofTooltipContent expiresAt={order.payment_proof_expires_at} />
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </motion.div>
-                              )}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <div><ColorModeBadge mode={order.color_mode} /></div>
-                            <div className="text-[10px] mt-1 space-y-0.5">
-                              <p className="font-medium">{order.paper_size} • {order.orientation === 'landscape' ? 'Lansekap' : 'Potret'}</p>
-                              <p className="text-muted-foreground">{order.layout || '1-up'} • {order.scale_mode || 'fit'}</p>
-                            </div>
-                            {order.user_note && (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <div className="mt-1 cursor-help flex items-center gap-1 text-[10px] text-amber-600 bg-amber-50 max-w-max px-1.5 py-0.5 rounded border border-amber-200">
-                                    <FileText className="h-3 w-3" /> Catatan
-                                  </div>
-                                </TooltipTrigger>
-                                <TooltipContent side="top">
-                                  <p className="max-w-[200px] whitespace-pre-wrap">{order.user_note}</p>
-                                </TooltipContent>
-                              </Tooltip>
-                            )}
-                          </TableCell>
-                          <TableCell>{order.copies}x</TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
-                            {`${order.pages ?? 1} x ${order.copies} = ${(order.pages ?? 1) * order.copies}`}
-                            {order.actual_pages && order.actual_pages !== order.pages && (
-                              <span className="text-destructive ml-1 font-medium">
-                                (Asli: {order.actual_pages}) ⚠️
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
-                            {formatDistanceToNow(new Date(order.created_at), { addSuffix: true, locale: idLocale })}
-                          </TableCell>
-                          <TableCell><StatusBadge status={order.status} /></TableCell>
-                          <TableCell>
-                            <div className="flex gap-1">
-                              {order.file_url && (
-                                <Tooltip>
-                                  <TooltipTrigger asChild>
-                                    <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="rounded-lg border-primary/20 bg-primary/5 text-primary hover:bg-primary/10"
-                                        onClick={() => openAuditModal(order)}
-                                      >
-                                        <Eye className="h-4 w-4" />
-                                      </Button>
-                                    </motion.div>
-                                  </TooltipTrigger>
-                                  <TooltipContent side="top">Visual Audit Print</TooltipContent>
-                                </Tooltip>
-                              )}
+            <div className="flex justify-end">
+              <Button variant="secondary" onClick={() => setActiveReceipt(null)}>
+                Tutup
+              </Button>
+            </div>
+          </div>
+        )}
+      </M3ResponsiveDialog>
 
-                              {order.status === "pending" && (
-                                <>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                        <Button
-                                          size="sm"
-                                          className="rounded-lg"
-                                          onClick={() => handleStatusUpdate(order.id, order.status)}
-                                        >
-                                          Cetak
-                                        </Button>
-                                      </motion.div>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">Mulai cetak (tandai sebagai sedang dicetak)</TooltipContent>
-                                  </Tooltip>
+      {/* Action Confirmation Dialogs */}
+      <M3ResponsiveDialog
+        open={Boolean(confirmModal)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmModal(null);
+        }}
+        title={
+          confirmModal?.type === 'verify'
+            ? COPY_PAGES.admin.text046
+            : confirmModal?.type === 'reject'
+            ? COPY_PAGES.admin.text041
+            : confirmModal?.type === 'approve'
+            ? COPY_PAGES.admin.text048
+            : confirmModal?.type === 'deliver'
+            ? 'Dokumen sudah diserahkan?'
+            : confirmModal?.type === 'reprint'
+            ? 'Cetak ulang pesanan?'
+            : 'Batalkan pesanan?'
+        }
+      >
+        {confirmModal?.type === 'verify' && (
+          <div className="space-y-4">
+            <p className="text-bodyMedium">
+              {formatCopy(COPY_PAGES.admin.text047, {
+                amount: `Rp ${confirmModal.order.amount_due.toLocaleString('id-ID')}`,
+              })}
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                {COPY_PAGES.admin.text044}
+              </Button>
+              <Button
+                variant="default"
+                onClick={() => executeAdminAction(confirmModal.order, 'verify_payment')}
+                disabled={processingOrderId === confirmModal.order.id}
+              >
+                {COPY_PAGES.admin.text038}
+              </Button>
+            </div>
+          </div>
+        )}
 
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="rounded-lg hover:!bg-destructive/90 hover:!text-destructive-foreground focus-visible:!ring-destructive"
-                                          onClick={() => requestCancelOrder(order.id)}
-                                        >
-                                          <XCircle className="h-4 w-4" />
-                                        </Button>
-                                      </motion.div>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">Batalkan pesanan</TooltipContent>
-                                  </Tooltip>
-                                </>
-                              )}
+        {confirmModal?.type === 'reject' && (
+          <div className="space-y-4">
+            <input id="reject-reason-input" type="text" value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder={COPY_PAGES.admin.text043} className="w-full h-12 px-4 rounded-xl border border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface)] text-bodyMedium" />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                {COPY_PAGES.admin.text044}
+              </Button>
+              <Button
+                variant="default"
+                onClick={() =>
+                  executeAdminAction(confirmModal.order, 'reject_payment', {
+                    reason: rejectReason.trim(),
+                  })
+                }
+                disabled={!rejectReason.trim() || processingOrderId === confirmModal.order.id}
+              >
+                {COPY_PAGES.admin.text045}
+              </Button>
+            </div>
+          </div>
+        )}
 
-                              {order.status === "printing" && (
-                                <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                  <Button
-                                    size="sm"
-                                    className="rounded-lg"
-                                    onClick={() => handleStatusUpdate(order.id, order.status)}
-                                  >
-                                    Selesai
-                                  </Button>
-                                </motion.div>
-                              )}
+        {confirmModal?.type === 'approve' && (
+          <div className="space-y-4">
+            <p className="text-bodyMedium">{COPY_PAGES.admin.text049}</p>
+            {selectedWorker?.printerKey.toLowerCase().includes('fake') && (
+              <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+                Perangkat yang dipilih adalah simulasi. Tidak ada cetak fisik.
+              </p>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                {COPY_PAGES.admin.text044}
+              </Button>
+              <Button
+                variant="default"
+                onClick={() =>
+                  executeAdminAction(confirmModal.order, 'approve', {
+                    workerId: selectedWorkerId,
+                    printerKey: selectedWorker?.printerKey || 'fake',
+                  })
+                }
+                disabled={processingOrderId === confirmModal.order.id}
+              >
+                {COPY_PAGES.admin.text039}
+              </Button>
+            </div>
+          </div>
+        )}
 
-                              {order.status === "completed" && (
-                                <>
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                        <Button
-                                          size="sm"
-                                          className="rounded-lg"
-                                          onClick={async () => {
-                                            const ok = await updateOrderStatus(order.id, 'delivered');
-                                            if (ok) {
-                                              toast({ title: 'Diambil', description: 'Pesanan ditandai sebagai diambil' });
-                                            } else {
-                                              toast({ title: 'Gagal', description: 'Tidak dapat menandai sebagai diambil', variant: 'destructive' });
-                                            }
-                                          }}
-                                        >
-                                          Diambil
-                                        </Button>
-                                      </motion.div>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">Tandai pesanan sudah diambil</TooltipContent>
-                                  </Tooltip>
-                                </>
-                              )}
+        {confirmModal?.type === 'deliver' && (
+          <div className="space-y-4">
+            <p className="text-bodyMedium">
+              {IS_SIMULATION
+                ? 'Ini simulasi penyerahan. Tidak ada dokumen fisik yang dicetak atau diserahkan.'
+                : 'Periksa hasil cetak dan pastikan dokumen sudah diterima pelanggan sebelum mengonfirmasi.'}
+            </p>
+            <label className="flex items-start gap-2.5 text-bodyMedium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmChecked}
+                onChange={(e) => setConfirmChecked(e.target.checked)}
+                className="mt-1 h-4 w-4"
+              />
+              <span>
+                {IS_SIMULATION
+                  ? 'Saya mengonfirmasi penyerahan simulasi.'
+                  : 'Saya sudah memeriksa hasil dan menyerahkannya kepada pelanggan.'}
+              </span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                Belum diserahkan
+              </Button>
+              <Button
+                variant="default"
+                onClick={() => executeAdminAction(confirmModal.order, 'deliver')}
+                disabled={!confirmChecked || processingOrderId === confirmModal.order.id}
+              >
+                Sudah diserahkan
+              </Button>
+            </div>
+          </div>
+        )}
 
-                              {/* Allow admins to delete uploaded file immediately for completed orders */}
-                              {(order.status === "completed" || order.status === "delivered" || order.status === "cancelled") && (order.file_url || order.file_path) && !order.file_deleted && (
-                                <>
-                                  <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <Button
-                                          size="sm"
-                                          variant="outline"
-                                          className="rounded-lg hover:!bg-destructive/90 hover:!text-destructive-foreground focus-visible:!ring-destructive"
-                                          onClick={() => requestDeleteFile(order.id)}
-                                        >
-                                          <Trash className="h-4 w-4" />
-                                        </Button>
-                                      </TooltipTrigger>
-                                      <TooltipContent side="top">Hapus file</TooltipContent>
-                                    </Tooltip>
+        {confirmModal?.type === 'reprint' && (
+          <div className="space-y-4">
+            <p className="text-bodyMedium flex items-start gap-2">
+              <Warning className="w-5 h-5 shrink-0 text-[var(--md-sys-color-error)]" />
+              Hasil sebelumnya mungkin sudah tercetak. Cetak ulang dapat menghasilkan dokumen ganda.
+            </p>
+            <label className="flex items-start gap-2.5 text-bodyMedium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={confirmChecked}
+                onChange={(e) => setConfirmChecked(e.target.checked)}
+                className="mt-1 h-4 w-4"
+              />
+              <span>Saya memahami risiko dokumen ganda.</span>
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                {COPY_PAGES.admin.text044}
+              </Button>
+              <Button
+                variant="default"
+                onClick={() =>
+                  executeAdminAction(confirmModal.order, 'reprint', {
+                    workerId: selectedWorkerId,
+                    printerKey: selectedWorker?.printerKey || 'fake',
+                  })
+                }
+                disabled={!confirmChecked || processingOrderId === confirmModal.order.id}
+              >
+                {COPY_PAGES.admin.text037}
+              </Button>
+            </div>
+          </div>
+        )}
 
-                                  </motion.div>
-                                </>
-                              )}
-                            </div>
-                          </TableCell>
-                        </motion.tr>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </Card>
-          </FadeInUp>
-        </div>
-      </div>
-    </PageTransition>
+        {confirmModal?.type === 'cancel' && (
+          <div className="space-y-4">
+            <p className="text-bodyMedium">
+              Pesanan {(confirmModal.order as Order & { pickup_code?: string }).pickup_code || confirmModal.order.id.slice(0, 8)} akan dibatalkan dan tidak dapat dilanjutkan.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setConfirmModal(null)}>
+                {COPY_PAGES.admin.text044}
+              </Button>
+              <Button
+                variant="default"
+                onClick={() => executeAdminAction(confirmModal.order, 'cancel')}
+                disabled={processingOrderId === confirmModal.order.id}
+              >
+                {COPY_PAGES.admin.text036}
+              </Button>
+            </div>
+          </div>
+        )}
+      </M3ResponsiveDialog>
+    </div>
   );
 }

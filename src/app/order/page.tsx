@@ -1,992 +1,799 @@
-"use client";
+'use client';
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { useToast } from "@/hooks/use-toast";
-import { formatCurrency } from '@/lib/utils';
-import { useOrders } from "@/contexts/OrderContext";
-import { Upload, FileText, CheckCircle, Loader2, ArrowRight, ArrowLeft, Palette, Copy, User, CreditCard, Download } from "lucide-react";
-import { motion, PageTransition, FadeInUp } from "@/components/animations";
-import { AnimatePresence } from "framer-motion";
-import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import dynamic from "next/dynamic";
+import * as React from 'react';
+import { useRouter } from 'next/navigation';
+import Image from 'next/image';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { PDFDocument } from 'pdf-lib';
+import {
+  UploadSimpleDuotone,
+  ImageDuotone,
+  CheckCircleDuotone,
+  WarningCircleDuotone,
+  ArrowClockwiseDuotone,
+} from '@/components/icons';
+import { ORDER_PAPER_OPTIONS } from '@/lib/order-paper';
+import { COPY_PAGES, COPY_UI, COPY_LOADING, COPY_VALIDATION } from '@/lib/copy';
+import { m3Transition, m3Transitions } from '@/lib/motion';
+import { M3Pressable, getM3LayerVars, M3StateLayer, CountUp } from '@/components/m3';
+import { countPrintSheets, printSheetRate, type PrintLayout } from '@/lib/print-pricing';
+import LivePDFPreview from '@/components/LivePDFPreview';
+import Link from 'next/link';
+import { createClient } from '@/lib/supabase/client';
 
-const LivePDFPreview = dynamic(() => import("@/components/LivePDFPreview"), { ssr: false });
+async function countPdfPagesSafe(file: File): Promise<number> {
+  if (file.size > 10 * 1024 * 1024) {
+    throw new Error(COPY_VALIDATION.pdfSize);
+  }
+  const buffer = await file.arrayBuffer();
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error(COPY_VALIDATION.invalidPdf)), 5000),
+  );
+  const parsePromise = (async () => {
+    const doc = await PDFDocument.load(buffer, { ignoreEncryption: false });
+    return doc.getPageCount();
+  })();
+  const count = await Promise.race([parsePromise, timeoutPromise]);
+  if (!Number.isFinite(count) || count < 1) {
+    throw new Error(COPY_VALIDATION.invalidPdf);
+  }
+  return count;
+}
 
-export default function Order() {
+export default function OrderPage() {
   const router = useRouter();
-  const { toast } = useToast();
-  const { addOrder } = useOrders();
+  const reduced = useReducedMotion() === true;
+  const prefersReduced = useReducedMotion() === true;
 
-  const [step, setStep] = useState(1);
-  const [file, setFile] = useState<File | null>(null);
-  const [fileName, setFileName] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
-  const [filePath, setFilePath] = useState<string | null>(null);
-  const [formData, setFormData] = useState({
-    customerName: "",
-    contact: "",
-    colorMode: "bw" as "bw" | "color",
-    copies: 1,
-    pages: 1,
-    paperSize: "A4" as "A4" | "F4",
-    layout: "1-up" as "1-up" | "2-up" | "4-up",
-    scaleMode: "fit" as "fit" | "fill" | "100",
-    orientation: "portrait" as "portrait" | "landscape",
-    userNote: "",
-  });
-  const [actualPages, setActualPages] = useState<number | null>(null);
+  const [step, setStep] = React.useState<1 | 2 | 3>(1);
+  const [direction, setDirection] = React.useState<1 | -1>(1);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const [draft, setDraft] = React.useState<{ id: string; csrfToken?: string } | null>(null);
+  const [docAcked, setDocAcked] = React.useState(false);
+  const [idempotencyKey] = React.useState(() => crypto.randomUUID());
+  const [memberEmail, setMemberEmail] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) return;
+    const client = createClient();
+    void client.auth.getSession().then(({data}) => setMemberEmail(data.session?.user.email ?? null));
+    const {data:{subscription}} = client.auth.onAuthStateChange((_event, session) => setMemberEmail(session?.user.email ?? null));
+    return () => subscription.unsubscribe();
+  }, []);
 
-  // Pricing per page (read from env vars, fallback to defaults)
-  const priceBw = Number(process.env.NEXT_PUBLIC_PRICE_BW ?? '') || 500;
-  const priceColor = Number(process.env.NEXT_PUBLIC_PRICE_COLOR ?? '') || 750;
+  // Step 1 fields
+  const [customerName, setCustomerName] = React.useState('');
+  const [contact, setContact] = React.useState('');
+  const [copies, setCopies] = React.useState<number>(1);
+  const [colorMode, setColorMode] = React.useState<'bw' | 'color'>('bw');
+  const [paperSize, setPaperSize] = React.useState<'A4'>('A4');
+  const [pagesPerSheet, setPagesPerSheet] = React.useState<1 | 2 | 4>(1);
+  const [orientation, setOrientation] = React.useState<'portrait' | 'landscape'>('portrait');
+  const [notes, setNotes] = React.useState('');
 
-  // Payment proof state
-  const [paymentFile, setPaymentFile] = useState<File | null>(null);
-  const [paymentFileName, setPaymentFileName] = useState("");
-  const [paymentUploading, setPaymentUploading] = useState(false);
-  const [paymentFileUrl, setPaymentFileUrl] = useState<string | null>(null);
-  const [paymentFilePath, setPaymentFilePath] = useState<string | null>(null);
-  const [paymentFileExpiresAt, setPaymentFileExpiresAt] = useState<string | null>(null);
+  const [pdfFile, setPdfFile] = React.useState<File | null>(null);
+  const [pdfUrl, setPdfUrl] = React.useState<string | null>(null);
+  const [pageCount, setPageCount] = React.useState<number | null>(null);
+  const [parsingPdf, setParsingPdf] = React.useState(false);
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
+  // Step 2 fields
+  const [proofFile, setProofFile] = React.useState<File | null>(null);
 
-    // Validate file type (support common print formats and images)
-    const allowedTypes = [
-      'application/pdf',
-      'application/msword',
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document', // docx
-      'application/vnd.ms-powerpoint',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation', // pptx
-      'application/vnd.oasis.opendocument.text', // odt
-      'application/rtf',
-      'text/plain',
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'image/tiff',
-      'image/svg+xml',
-    ];
+  // Step 3 fields
+  const [agreed, setAgreed] = React.useState(false);
 
-    if (!allowedTypes.includes(selectedFile.type)) {
-      toast({
-        title: "Format tidak didukung",
-        description: "Hanya file dokumen umum (PDF/DOC/DOCX/PPTX/ODT/RTF/TXT) atau gambar (PNG/JPEG/WEBP/TIFF/SVG) yang diizinkan",
-        variant: "destructive",
-      });
-      return;
-    }
+  const nameRef = React.useRef<HTMLInputElement>(null);
+  const contactRef = React.useRef<HTMLInputElement>(null);
+  const pdfInputRef = React.useRef<HTMLInputElement>(null);
+  const proofInputRef = React.useRef<HTMLInputElement>(null);
+  const agreementRef = React.useRef<HTMLInputElement>(null);
 
-    // Validate file size (10MB max)
-    if (selectedFile.size > 10 * 1024 * 1024) {
-      toast({
-        title: "File terlalu besar",
-        description: "Ukuran maksimum file adalah 10MB",
-        variant: "destructive",
-      });
-      return;
-    }
+  React.useEffect(() => {
+    return () => {
+      if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    };
+  }, [pdfUrl]);
 
-    setFile(selectedFile);
-    setFileName(selectedFile.name);
-    setUploading(true);
+  const layout: PrintLayout = `${pagesPerSheet}-up`;
+  const unitRate = printSheetRate(colorMode);
+  const sheets = pageCount === null ? null : countPrintSheets(pageCount, Math.max(1, copies), layout);
+  const estimatedTotal = sheets === null ? null : sheets * unitRate;
 
+  const handlePdfChange = async (file: File | null) => {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    setPdfUrl(null);
+    setPdfFile(file);
+    setPageCount(null);
+    setError('');
+    if (!file) return;
+
+    const url = URL.createObjectURL(file);
+    setPdfUrl(url);
+    setParsingPdf(true);
     try {
-      const formDataObj = new FormData();
-      formDataObj.append('file', selectedFile);
-
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        body: formDataObj,
-      });
-
-      if (!response.ok) {
-        // Demo mode - just proceed without actual upload
-        console.log('Upload API not available, using demo mode');
-        setFileUrl(null);
-        setStep(2);
-        toast({
-          title: "File dipilih (Demo Mode)",
-          description: "Upload file akan berfungsi setelah Supabase dikonfigurasi",
-        });
-        return;
-      }
-
-      const data = await response.json();
-      setFileUrl(data.fileUrl);
-      setFilePath(data.filePath || null);
-      if (data.actualPages) {
-        setActualPages(data.actualPages);
-      } else {
-        setActualPages(null);
-      }
-      setStep(2);
-
-      toast({
-        title: "File berhasil diupload",
-        description: "Lanjutkan ke pengaturan cetak",
-      });
-    } catch (error) {
-      console.error('Upload error:', error);
-      // Demo mode fallback
-      setFileUrl(null);
-      setStep(2);
-      toast({
-        title: "File dipilih (Demo Mode)",
-        description: "Upload file akan berfungsi setelah Supabase dikonfigurasi",
-      });
+      const count = await countPdfPagesSafe(file);
+      setPageCount(count);
+    } catch (err) {
+      setPageCount(null);
+      setError(err instanceof Error ? err.message : COPY_VALIDATION.invalidPdf);
     } finally {
-      setUploading(false);
+      setParsingPdf(false);
     }
   };
 
-  const handlePaymentProofChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selectedFile = e.target.files?.[0];
-    if (!selectedFile) return;
-
-    const allowedTypes = [
-      'image/png',
-      'image/jpeg',
-      'image/webp',
-      'application/pdf'
-    ];
-
-    if (!allowedTypes.includes(selectedFile.type)) {
-      toast({ title: 'Format tidak didukung', description: 'Hanya PNG/JPEG/WEBP atau PDF yang diizinkan', variant: 'destructive' });
+  const handleProofChange = (file: File | null) => {
+    setError('');
+    if (!file) {
+      setProofFile(null);
       return;
     }
-
-    // Validate file size (5MB for payment proof)
-    if (selectedFile.size > 5 * 1024 * 1024) {
-      toast({ title: 'File terlalu besar', description: 'Ukuran maksimum bukti pembayaran adalah 5MB', variant: 'destructive' });
+    if (!['image/png', 'image/jpeg'].includes(file.type)) {
+      setError(COPY_VALIDATION.proofType);
       return;
     }
-
-    setPaymentFile(selectedFile);
-    setPaymentFileName(selectedFile.name);
-    setPaymentUploading(true);
-
-    try {
-      const formDataObj = new FormData();
-      formDataObj.append('file', selectedFile);
-
-      const response = await fetch('/api/upload', {
-        method: 'POST',
-        body: formDataObj,
-      });
-
-      if (!response.ok) {
-        console.log('Upload API not available, using demo mode');
-        setPaymentFileUrl(null);
-        setPaymentFilePath(null);
-        // Do not start expiry timer on upload; timer starts when status becomes 'delivered'
-        setPaymentFileExpiresAt(null);
-        toast({ title: 'Bukti pembayaran dipilih (Demo Mode)', description: 'Upload akan berfungsi setelah Supabase dikonfigurasi' });
-        return;
-      }
-
-      const data = await response.json();
-      setPaymentFileUrl(data.fileUrl);
-      setPaymentFilePath(data.filePath || null);
-      // Do not start expiry timer on upload; timer will be set when order is marked as 'delivered'
-      setPaymentFileExpiresAt(null);
-      toast({ title: 'Bukti pembayaran berhasil diupload' });
-    } catch (err) {
-      console.error('Payment proof upload error:', err);
-      setPaymentFileUrl(null);
-      setPaymentFilePath(null);
-      // Keep expiry unset until order is marked delivered
-      setPaymentFileExpiresAt(null);
-      toast({ title: 'Bukti pembayaran dipilih (Demo Mode)', description: 'Upload akan berfungsi setelah Supabase dikonfigurasi' });
-    } finally {
-      setPaymentUploading(false);
+    if (file.size > 5 * 1024 * 1024) {
+      setError(COPY_VALIDATION.proofSize);
+      return;
     }
+    setProofFile(file);
   };
 
-  // Download QRIS helper: try programmatic fetch/download, fallback to opening in new tab
-  const downloadQris = async () => {
-    const url = process.env.NEXT_PUBLIC_QRIS_URL || '/qris-placeholder.svg';
-
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('Network response was not ok');
-      const blob = await res.blob();
-      const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      // Normalize extension: handle cases like 'image/svg+xml' -> 'svg'
-      let ext = 'bin';
-      if (contentType.includes('svg')) ext = 'svg';
-      else if (contentType.includes('/')) ext = contentType.split('/').pop()!.split('+')[0] || 'bin';
-      const filename = `qris.${ext}`;
-
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      // Fallback to opening the image in a new tab (works for cross-origin assets)
-      window.open(url, '_blank');
+  const goStep1To2 = () => {
+    setError('');
+    if (!customerName.trim()) {
+      setError(COPY_VALIDATION.name);
+      nameRef.current?.focus();
+      return;
     }
+    if (!contact.trim()) {
+      setError(COPY_VALIDATION.contact);
+      contactRef.current?.focus();
+      return;
+    }
+    if (!pdfFile) {
+      setError(COPY_VALIDATION.pdfMissing);
+      pdfInputRef.current?.focus();
+      return;
+    }
+    if (parsingPdf || pageCount === null) {
+      setError(COPY_VALIDATION.invalidPdf);
+      return;
+    }
+    if (!Number.isFinite(copies) || copies < 1 || copies > 100) {
+      setError(COPY_VALIDATION.copies);
+      return;
+    }
+    setDirection(1);
+    setStep(2);
+  };
+
+  const goStep2To3 = () => {
+    setError('');
+    if (!proofFile) {
+      setError(COPY_VALIDATION.proofMissing);
+      proofInputRef.current?.focus();
+      return;
+    }
+    setDirection(1);
+    setStep(3);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!fileName) {
-      toast({
-        title: "Error",
-        description: "Silakan upload file terlebih dahulu",
-        variant: "destructive",
-      });
+    setError('');
+    if (!agreed) {
+      setError(COPY_VALIDATION.agreement);
+      agreementRef.current?.focus();
+      return;
+    }
+    if (!pdfFile || !proofFile || pageCount === null) {
+      setError(COPY_VALIDATION.pdfMissing);
       return;
     }
 
-    if (!formData.customerName || !formData.contact) {
-      toast({
-        title: "Error",
-        description: "Silakan lengkapi informasi kontak",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // Payment proof is required
-    if (!paymentFileName && !paymentFileUrl) {
-      toast({
-        title: "Error",
-        description: "Silakan unggah bukti pembayaran di langkah Bayar",
-        variant: "destructive",
-      });
-      setStep(4);
-      return;
-    }
-
-    setSubmitting(true);
-
+    setBusy(true);
     try {
-      const pricePerPage = formData.colorMode === 'color' ? priceColor : priceBw;
-      const totalPages = formData.pages * formData.copies;
-      const totalPrice = pricePerPage * totalPages;
-      const notes = `Halaman: ${formData.pages} per salinan, Salinan: ${formData.copies}, Total Halaman: ${totalPages}, Harga: ${formatCurrency(totalPrice)}`;
-
-      const order = await addOrder({
-        customer_name: formData.customerName,
-        contact: formData.contact,
-        file_name: fileName,
-        file_url: fileUrl,
-        file_path: filePath || undefined,
-        payment_proof_url: paymentFileUrl || undefined,
-        payment_proof_path: paymentFilePath || undefined,
-        color_mode: formData.colorMode,
-        copies: formData.copies,
-        pages: formData.pages,
-        actual_pages: actualPages,
-        paper_size: formData.paperSize,
-        layout: formData.layout,
-        scale_mode: formData.scaleMode,
-        orientation: formData.orientation,
-        user_note: formData.userNote,
-        notes,
-      }, fileUrl || undefined, filePath || undefined, paymentFileUrl || undefined, paymentFilePath || undefined);
-
-      if (order) {
-        toast({
-          title: "Pesanan Berhasil!",
-          description: "Pesanan Anda telah diterima dan akan segera diproses",
+      const supabase = memberEmail ? createClient() : null;
+      const { data: { session: memberSession } } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+      let currentDraft = draft;
+      if (!currentDraft) {
+        const orderHeaders: Record<string,string> = { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey };
+        if (memberSession?.access_token) orderHeaders.Authorization = `Bearer ${memberSession.access_token}`;
+        const res = await fetch('/api/orders', {
+          method: 'POST',
+          headers: orderHeaders,
+          body: JSON.stringify({
+            customer_name: customerName.trim(),
+            contact: contact.trim(),
+            copies,
+            color_mode: colorMode,
+            paper_size: paperSize,
+            layout: `${pagesPerSheet}-up`,
+            scale_mode: 'fit',
+            orientation,
+            user_note: notes.trim() || '',
+          }),
         });
-
-        // Store order ID for success page and redirect with explicit param
-        sessionStorage.setItem('lastOrderId', order.id);
-
-        // Prefer passing the order id in the URL so it's bookmarkable and won't be overwritten by later orders
-        router.push(`/order-success?orderId=${order.id}`);
-      } else {
-        throw new Error('Failed to create order');
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error?.message || 'Gagal menyiapkan pesanan.');
+        }
+        currentDraft = { id: data.id, csrfToken: data.csrfToken };
+        setDraft(currentDraft);
       }
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Gagal membuat pesanan. Silakan coba lagi.",
-        variant: "destructive",
+      if (!currentDraft.csrfToken && !memberSession) {
+        throw new Error('Gagal menyiapkan pesanan.');
+      }
+      const uploadHeaders: Record<string,string> = {};
+      if (currentDraft.csrfToken) uploadHeaders['X-CSRF-Token'] = currentDraft.csrfToken;
+      if (memberSession?.access_token) uploadHeaders.Authorization = `Bearer ${memberSession.access_token}`;
+
+      if (!docAcked) {
+        const docForm = new FormData();
+        docForm.append('orderId', currentDraft.id);
+        docForm.append('kind', 'document');
+        docForm.append('file', pdfFile);
+        const docRes = await fetch('/api/upload', {
+          method: 'POST',
+          headers: uploadHeaders,
+          body: docForm,
+        });
+        if (!docRes.ok) {
+          const d = await docRes.json().catch(() => null);
+          throw new Error(d?.error?.message || COPY_VALIDATION.invalidPdf);
+        }
+        setDocAcked(true);
+      }
+
+      const proofForm = new FormData();
+      proofForm.append('orderId', currentDraft.id);
+      proofForm.append('kind', 'proof');
+      proofForm.append('file', proofFile);
+      const proofRes = await fetch('/api/upload', {
+        method: 'POST',
+        headers: uploadHeaders,
+        body: proofForm,
       });
+      if (!proofRes.ok) {
+        throw new Error('Bukti pembayaran belum terunggah. Coba kirim lagi.');
+      }
+
+      router.push(`/order-success?orderId=${encodeURIComponent(currentDraft.id)}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengirim pesanan.');
     } finally {
-      setSubmitting(false);
+      setBusy(false);
     }
   };
 
-  const stepInfo = [
-    { num: 1, title: "Upload", icon: Upload },
-    { num: 2, title: "Pengaturan", icon: Palette },
-    { num: 3, title: "Kontak", icon: User },
-    { num: 4, title: "Bayar", icon: CreditCard },
-  ];
+  const stepLabels = ['Berkas', 'Pembayaran', 'Kirim'] as const;
 
   return (
-    <PageTransition>
-      <div className="min-h-full py-8 px-4">
-        <div className="container mx-auto max-w-2xl">
-          {/* Header */}
-          <FadeInUp className="mb-6 sm:mb-10 text-center">
-            {/*
-                  <span className="inline-block px-4 py-1.5 rounded-full bg-primary/10 text-primary text-sm font-medium mb-4">
-                    Pesan Cetak
-                  </span>
-            */}
-            <h1 className="text-2xl sm:text-3xl font-bold text-foreground md:text-4xl tracking-tight">
-              Buat Pesanan Baru
-            </h1>
-            <p className="mt-2 sm:mt-3 text-sm sm:text-base text-muted-foreground max-w-md mx-auto">
-              Ikuti langkah-langkah di bawah untuk memesan cetak dokumen
-            </p>
-          </FadeInUp>
-
-          {/* Progress Steps */}
-          <FadeInUp delay={0.1} className="mb-6 sm:mb-10">
-            <div className="flex justify-center items-center gap-1 sm:gap-2">
-              {stepInfo.map((s, i) => {
-                const disabledReason = ((): string | null => {
-                  if (s.num === 2 && !fileName) return 'Silakan unggah file terlebih dahulu';
-                  if (s.num === 3 && !fileName) return 'Silakan unggah file terlebih dahulu';
-                  if (s.num === 4) {
-                    if (!fileName) return 'Silakan unggah file terlebih dahulu';
-                    if (!formData.customerName || !formData.contact) return 'Silakan lengkapi informasi kontak terlebih dahulu';
-                  }
-                  return null;
-                })();
-
-                const isDisabled = !!disabledReason;
-
-                return (
-                  <div key={s.num} className="flex items-center">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <motion.div
-                          animate={{
-                            scale: step === s.num ? 1.1 : 1,
-                            backgroundColor: step >= s.num ? "hsl(var(--primary))" : "hsl(var(--muted))"
-                          }}
-                          className={`relative flex items-center gap-1 sm:gap-2 px-2 sm:px-4 py-1.5 sm:py-2 rounded-full transition-colors ${isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                          role="button"
-                          tabIndex={isDisabled ? -1 : 0}
-                          aria-disabled={isDisabled}
-                          aria-current={step === s.num ? 'step' : undefined}
-                          onClick={() => { if (!isDisabled) setStep(s.num); }}
-                          onKeyDown={(e) => { if (!isDisabled && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setStep(s.num); } }}
-                        >
-                          <s.icon className={`h-3 w-3 sm:h-4 sm:w-4 ${step >= s.num ? "text-primary-foreground" : "text-muted-foreground"}`} />
-                          <span className={`text-xs sm:text-sm font-medium hidden sm:block ${step >= s.num ? "text-primary-foreground" : "text-muted-foreground"}`}>
-                            {s.title}
-                          </span>
-                          {step > s.num && (
-                            <motion.div
-                              initial={{ scale: 0 }}
-                              animate={{ scale: 1 }}
-                              className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-success flex items-center justify-center"
-                            >
-                              <CheckCircle className="h-3 w-3 text-white" />
-                            </motion.div>
-                          )}
-                        </motion.div>
-                      </TooltipTrigger>
-                      {isDisabled && (
-                        <TooltipContent side="top">{disabledReason}</TooltipContent>
-                      )}
-                    </Tooltip>
-
-                    {i < stepInfo.length - 1 && (
-                      <div className={`w-4 sm:w-8 h-0.5 mx-0.5 sm:mx-1 rounded-full transition-colors ${step > s.num ? "bg-primary" : "bg-muted"}`} />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </FadeInUp>
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <AnimatePresence mode="wait">
-              {/* Step 1: File Upload */}
-              {step === 1 && (
-                <FadeInUp key="step1">
-                  <Card className="p-4 sm:p-8 shadow-smooth border-border/50">
-                    <div className="mb-4 sm:mb-6 flex items-center gap-3">
-                      <div className="flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-secondary text-primary-foreground shadow-lg">
-                        <Upload className="h-5 w-5 sm:h-6 sm:w-6" />
-                      </div>
-                      <div>
-                        <h2 className="text-lg sm:text-xl font-semibold">Upload Dokumen</h2>
-                        <p className="text-sm text-muted-foreground">Pilih file yang ingin dicetak</p>
-                      </div>
-                    </div>
-
-                    <div className="relative">
-                      <input
-                        type="file"
-                        id="file-upload"
-                        accept=".pdf,.doc,.docx,.pptx,.odt,.rtf,.txt,.png,.jpg,.jpeg,.webp,.tif,.tiff,.svg"
-                        onChange={handleFileChange}
-                        className="hidden"
-                        disabled={uploading}
-                      />
-                      <motion.label
-                        htmlFor="file-upload"
-                        whileHover={{ scale: 1.01 }}
-                        whileTap={{ scale: 0.99 }}
-                        className={`flex min-h-[200px] sm:min-h-[250px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all ${fileName
-                          ? "border-success bg-success/5"
-                          : "border-border hover:border-primary/50 bg-muted/30 hover:bg-muted/50"
-                          } ${uploading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                      >
-                        {uploading ? (
-                          <div className="text-center">
-                            <motion.div
-                              animate={{ rotate: 360 }}
-                              transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                            >
-                              <Loader2 className="mx-auto mb-3 sm:mb-4 h-12 w-12 sm:h-16 sm:w-16 text-primary" />
-                            </motion.div>
-                            <p className="text-base sm:text-lg font-medium text-foreground">
-                              Mengupload file...
-                            </p>
-                            <p className="mt-1 sm:mt-2 text-xs sm:text-sm text-muted-foreground">
-                              Mohon tunggu sebentar
-                            </p>
-                          </div>
-                        ) : fileName ? (
-                          <motion.div
-                            initial={{ scale: 0.9, opacity: 0 }}
-                            animate={{ scale: 1, opacity: 1 }}
-                            className="text-center"
-                          >
-                            <div className="mx-auto mb-3 sm:mb-4 h-12 w-12 sm:h-16 sm:w-16 rounded-xl sm:rounded-2xl bg-success/10 flex items-center justify-center">
-                              <FileText className="h-6 w-6 sm:h-8 sm:w-8 text-success" />
-                            </div>
-                            <p className="text-base sm:text-lg font-medium text-foreground break-all px-2">
-                              {fileName}
-                            </p>
-                            <p className="mt-1 sm:mt-2 text-xs sm:text-sm text-muted-foreground">
-                              ✓ File siap - Klik untuk mengganti
-                            </p>
-                          </motion.div>
-                        ) : (
-                          <div className="text-center">
-                            <div className="mx-auto mb-3 sm:mb-4 h-12 w-12 sm:h-16 sm:w-16 rounded-xl sm:rounded-2xl bg-muted flex items-center justify-center">
-                              <Upload className="h-6 w-6 sm:h-8 sm:w-8 text-muted-foreground" />
-                            </div>
-                            <p className="text-base sm:text-lg font-medium text-foreground">
-                              Pilih atau seret file
-                            </p>
-                            <p className="mt-1 sm:mt-2 text-xs sm:text-sm text-muted-foreground px-2">
-                              Didukung: PDF, DOC, DOCX, PPTX, ODT, RTF, TXT, PNG, JPEG, WEBP, TIFF, SVG. <br /> (Maksimal 10MB)
-                            </p>
-                          </div>
-                        )}
-                      </motion.label>
-                    </div>
-                  </Card>
-                </FadeInUp>
-              )}
-
-              {/* Step 2: Print Settings */}
-              {step === 2 && (
-                <motion.div
-                  key="step2"
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  <Card className="p-4 sm:p-8 shadow-smooth border-border/50">
-                    <div className="mb-4 sm:mb-6 flex items-center gap-3">
-                      <div className="flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-secondary text-primary-foreground shadow-lg">
-                        <Palette className="h-5 w-5 sm:h-6 sm:w-6" />
-                      </div>
-                      <div>
-                        <h2 className="text-lg sm:text-xl font-semibold">Pengaturan Cetak</h2>
-                        <p className="text-sm text-muted-foreground">Atur preferensi cetakan Anda</p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col lg:flex-row gap-6 sm:gap-8">
-                      {/* Left Side: Settings */}
-                      <div className="flex-1 space-y-6 sm:space-y-8">
-                        <div>
-                          <Label className="text-base font-medium mb-3 sm:mb-4 block">Mode Warna</Label>
-                          <RadioGroup
-                            value={formData.colorMode}
-                            onValueChange={(value: "bw" | "color") =>
-                              setFormData({ ...formData, colorMode: value })
-                            }
-                            className="grid grid-cols-2 gap-3 sm:gap-4"
-                          >
-                            {[
-                              { value: "bw", label: "Hitam Putih", desc: "Lebih ekonomis" },
-                              { value: "color", label: "Berwarna", desc: "Full color" }
-                            ].map((option) => (
-                              <motion.label
-                                key={option.value}
-                                whileHover={{ scale: 1.02 }}
-                                whileTap={{ scale: 0.98 }}
-                                className={`relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 p-4 sm:p-6 transition-all ${formData.colorMode === option.value
-                                  ? "border-primary bg-primary/5 shadow-lg"
-                                  : "border-border hover:border-primary/30"
-                                  }`}
-                              >
-                                <RadioGroupItem value={option.value} className="sr-only" />
-                                <span className="font-semibold text-foreground">{option.label}</span>
-                                <span className="text-xs text-muted-foreground mt-1">{option.desc}</span>
-                                <span className="text-xs text-muted-foreground mt-1">{formatCurrency(option.value === 'bw' ? priceBw : priceColor)} / halaman</span>
-                                {formData.colorMode === option.value && (
-                                  <motion.div
-                                    initial={{ scale: 0 }}
-                                    animate={{ scale: 1 }}
-                                    className="absolute -top-2 -right-2 h-6 w-6 rounded-full bg-primary flex items-center justify-center shadow-lg"
-                                  >
-                                    <CheckCircle className="h-4 w-4 text-white" />
-                                  </motion.div>
-                                )}
-                              </motion.label>
-                            ))}
-                          </RadioGroup>
-                        </div>
-
-                        <div>
-                          <Label htmlFor="pages" className="text-base font-medium mb-3 sm:mb-4 block">
-                            Jumlah Halaman
-                          </Label>
-                          <div className="flex items-center gap-2 sm:gap-4">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl"
-                              onClick={() => setFormData({ ...formData, pages: Math.max(1, formData.pages - 1) })}
-                            >
-                              -
-                            </Button>
-                            <Input
-                              id="pages"
-                              type="number"
-                              min="1"
-                              max="9999"
-                              value={formData.pages}
-                              onChange={(e) =>
-                                setFormData({ ...formData, pages: Math.max(1, parseInt(e.target.value) || 1) })
-                              }
-                              className="h-10 sm:h-12 text-center text-base sm:text-lg font-semibold flex-1"
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl"
-                              onClick={() => setFormData({ ...formData, pages: Math.min(9999, formData.pages + 1) })}
-                            >
-                              +
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div>
-                          <Label htmlFor="copies" className="text-base font-medium mb-3 sm:mb-4 block">
-                            Jumlah Salinan
-                          </Label>
-                          <div className="flex items-center gap-2 sm:gap-4">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl"
-                              onClick={() => setFormData({ ...formData, copies: Math.max(1, formData.copies - 1) })}
-                            >
-                              -
-                            </Button>
-                            <Input
-                              id="copies"
-                              type="number"
-                              min="1"
-                              max="20"
-                              value={formData.copies}
-                              onChange={(e) =>
-                                setFormData({ ...formData, copies: Math.max(1, parseInt(e.target.value) || 1) })
-                              }
-                              className="h-10 sm:h-12 text-center text-base sm:text-lg font-semibold flex-1"
-                            />
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="icon"
-                              className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl"
-                              onClick={() => setFormData({ ...formData, copies: Math.min(20, formData.copies + 1) })}
-                            >
-                              +
-                            </Button>
-                          </div>
-                        </div>
-
-                        <div>
-                          <Label className="text-base font-medium mb-3 sm:mb-4 block">Ukuran Kertas & Orientasi</Label>
-                          <div className="grid grid-cols-2 gap-4">
-                            <div>
-                              <Label className="text-sm text-muted-foreground mb-2 block">Kertas</Label>
-                              <select
-                                className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                value={formData.paperSize}
-                                onChange={(e) => setFormData({ ...formData, paperSize: e.target.value as "A4" | "F4" })}
-                              >
-                                <option value="A4">A4 (21 × 29.7 cm)</option>
-                                <option value="F4">F4 (21.5 × 33 cm)</option>
-                              </select>
-                            </div>
-                            <div>
-                              <Label className="text-sm text-muted-foreground mb-2 block">Orientasi</Label>
-                              <select
-                                className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                                value={formData.orientation}
-                                onChange={(e) => setFormData({ ...formData, orientation: e.target.value as "portrait" | "landscape" })}
-                              >
-                                <option value="portrait">Potret (Portrait)</option>
-                                <option value="landscape">Lansekap (Landscape)</option>
-                              </select>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4">
-                          <div>
-                            <Label className="text-base font-medium mb-2 block">Layout (Halaman/Lembar)</Label>
-                            <select
-                              className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                              value={formData.layout}
-                              onChange={(e) => setFormData({ ...formData, layout: e.target.value as "1-up" | "2-up" | "4-up" })}
-                            >
-                              <option value="1-up">1 per Lembar (Standar)</option>
-                              <option value="2-up">2 per Lembar</option>
-                              <option value="4-up">4 per Lembar</option>
-                            </select>
-                          </div>
-                          <div>
-                            <Label className="text-base font-medium mb-2 block">Skala (Scaling)</Label>
-                            <select
-                              className="flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                              value={formData.scaleMode}
-                              onChange={(e) => setFormData({ ...formData, scaleMode: e.target.value as "fit" | "fill" | "100" })}
-                            >
-                              <option value="fit">Fit to Page</option>
-                              <option value="fill">Fill (Crop)</option>
-                              <option value="100">100% (Actual Size)</option>
-                            </select>
-                          </div>
-                        </div>
-
-                        <div>
-                          <Label className="text-base font-medium mb-2 block">Catatan Tambahan (Opsional)</Label>
-                          <textarea
-                            placeholder="Contoh: Jilid lakban hitam, margin kiri 2cm, dll."
-                            className="flex min-h-[80px] w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
-                            value={formData.userNote}
-                            onChange={(e) => setFormData({ ...formData, userNote: e.target.value })}
-                          />
-                        </div>
-
-                        <div className="flex gap-2 sm:gap-3 pt-4">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setStep(1)}
-                            className="h-10 sm:h-12 px-4 sm:px-6"
-                          >
-                            <ArrowLeft className="mr-1 sm:mr-2 h-4 w-4" />
-                            Kembali
-                          </Button>
-                          <Button
-                            type="button"
-                            onClick={() => setStep(3)}
-                            className="flex-1 h-10 sm:h-12"
-                          >
-                            Lanjut
-                            <ArrowRight className="ml-1 sm:ml-2 h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                      {/* Right Side: Live Preview */}
-                      <div className="w-full lg:w-[400px] xl:w-[500px] mt-6 lg:mt-0">
-                        {/* Title removed, incorporated into the component */}
-                        <div className="h-[500px] lg:h-[700px] relative">
-                          {fileUrl ? (
-                            <LivePDFPreview
-                              fileUrl={fileUrl}
-                              colorMode={formData.colorMode}
-                              layout={formData.layout}
-                              scaleMode={formData.scaleMode}
-                              orientation={formData.orientation}
-                              paperSize={formData.paperSize}
-                              actualPages={actualPages}
-                              claimedPages={formData.pages}
-                            />
-                          ) : (
-                            <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground p-6 text-center border border-border/50 rounded-xl bg-muted/10 shadow-inner">
-                              <span className="text-sm">Silakan unggah file PDF untuk melihat pratinjau.</span>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </Card>
-                </motion.div>
-              )}
-
-              {/* Step 3: User Info */}
-              {step === 3 && (
-                <motion.div
-                  key="step3"
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  <Card className="p-4 sm:p-8 shadow-smooth border-border/50">
-                    <div className="mb-4 sm:mb-6 flex items-center gap-3">
-                      <div className="flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-secondary text-primary-foreground shadow-lg">
-                        <User className="h-5 w-5 sm:h-6 sm:w-6" />
-                      </div>
-                      <div>
-                        <h2 className="text-lg sm:text-xl font-semibold">Informasi Kontak</h2>
-                        <p className="text-sm text-muted-foreground">Data untuk notifikasi pesanan</p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4 sm:space-y-6">
-                      <div>
-                        <Label htmlFor="name" className="text-base font-medium mb-2 block">
-                          Nama Lengkap
-                        </Label>
-                        <Input
-                          id="name"
-                          required
-                          placeholder="Masukkan nama lengkap"
-                          value={formData.customerName}
-                          onChange={(e) =>
-                            setFormData({ ...formData, customerName: e.target.value })
-                          }
-                          className="h-10 sm:h-12 rounded-xl"
-                        />
-                      </div>
-
-                      <div>
-                        <Label htmlFor="contact" className="text-base font-medium mb-2 block">
-                          WhatsApp / Email
-                        </Label>
-                        <Input
-                          id="contact"
-                          required
-                          placeholder="081234567890 atau email@example.com"
-                          value={formData.contact}
-                          onChange={(e) =>
-                            setFormData({ ...formData, contact: e.target.value })
-                          }
-                          className="h-10 sm:h-12 rounded-xl"
-                        />
-                      </div>
-
-                      {/* Order Summary */}
-                      <div className="p-3 sm:p-4 rounded-xl bg-muted/50 border border-border">
-                        <h3 className="font-medium mb-2 sm:mb-3">Ringkasan Pesanan</h3>
-                        <div className="space-y-1.5 sm:space-y-2 text-sm">
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">File</span>
-                            <span className="font-medium">{fileName}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">Mode</span>
-                            <span className="font-medium">{formData.colorMode === "bw" ? "Hitam Putih" : "Berwarna"}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">Salinan</span>
-                            <span className="font-medium">{formData.copies}x</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">Halaman</span>
-                            <span className="font-medium">{formData.copies} x {formData.pages} = {formData.copies * formData.pages}</span>
-                          </div>
-                          <div className="flex justify-between">
-                            <span className="text-muted-foreground">Ukuran</span>
-                            <span className="font-medium">A4</span>
-                          </div>
-
-                          <div className="flex justify-between pt-2">
-                            <span className="text-muted-foreground">Harga</span>
-                            <span className="font-medium">{formatCurrency((formData.colorMode === 'color' ? priceColor : priceBw) * formData.pages * formData.copies)}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex gap-2 sm:gap-3 pt-4">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setStep(2)}
-                          className="h-10 sm:h-12 px-4 sm:px-6"
-                        >
-                          <ArrowLeft className="mr-1 sm:mr-2 h-4 w-4" />
-                          Kembali
-                        </Button>
-                        <Button
-                          type="button"
-                          onClick={() => setStep(4)}
-                          disabled={!fileName || !formData.customerName || !formData.contact}
-                          className="flex-1 h-10 sm:h-12 bg-gradient-to-r from-primary to-secondary hover:opacity-90"
-                        >
-                          Lanjut ke Bayar
-                          <ArrowRight className="ml-1 sm:ml-2 h-4 w-4" />
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-                </motion.div>
-              )}
-
-              {/* Step 4: Payment */}
-              {step === 4 && (
-                <motion.div
-                  key="step4"
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  exit={{ opacity: 0, x: 20 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  <Card className="p-4 sm:p-8 shadow-smooth border-border/50">
-                    <div className="mb-4 sm:mb-6 flex items-center gap-3">
-                      <div className="flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-secondary text-primary-foreground shadow-lg">
-                        <CreditCard className="h-5 w-5 sm:h-6 sm:w-6" />
-                      </div>
-                      <div>
-                        <h2 className="text-lg sm:text-xl font-semibold">Bayar</h2>
-                        <p className="text-sm text-muted-foreground">Scan QRIS di bawah lalu unggah bukti pembayaran</p>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4 sm:space-y-6">
-                      <div>
-                        <div className="w-full rounded-xl overflow-hidden border border-border bg-muted/30 flex items-center justify-center" style={{ aspectRatio: '1135 / 1600' }}>
-                          <img src={process.env.NEXT_PUBLIC_QRIS_URL || '/qris-placeholder.svg'} alt="QRIS" className="w-full h-full object-contain" />
-                        </div>
-
-                        <div className="flex justify-center mt-3">
-                          <Button type="button" variant="outline" size="sm" className="h-9 sm:h-10 px-3 sm:px-4" onClick={downloadQris} aria-label="Unduh QRIS">
-                            <Download className="mr-2 h-4 w-4" />
-                            Unduh QRIS
-                          </Button>
-                        </div>
-
-                        <div className="mt-3 sm:mt-4 p-3 sm:p-4 rounded-xl bg-muted/10 border border-border text-center">
-                          <p className="text-sm text-muted-foreground">Total Pembayaran</p>
-                          <p className="text-xl sm:text-2xl font-bold mt-1">{formatCurrency((formData.colorMode === 'color' ? priceColor : priceBw) * formData.pages * formData.copies)}</p>
-                          <p className="text-xs text-muted-foreground mt-1">{formatCurrency(formData.colorMode === 'color' ? priceColor : priceBw)} / halaman {formData.colorMode === 'color' ? 'warna' : 'hitam putih'} x {formData.pages} halaman x {formData.copies} salinan</p>
-                        </div>
-
-                      </div>
-
-                      <div>
-                        <Label className="text-base font-medium mb-3 sm:mb-4 block">Unggah Bukti Pembayaran (Wajib)</Label>
-                        <div className="relative">
-                          <input
-                            type="file"
-                            id="payment-proof"
-                            accept="image/png,image/jpeg,image/webp,image/tiff,image/svg+xml,application/pdf"
-                            onChange={handlePaymentProofChange}
-                            className="hidden"
-                            disabled={paymentUploading}
-                          />
-                          <motion.label
-                            htmlFor="payment-proof"
-                            whileHover={{ scale: 1.01 }}
-                            whileTap={{ scale: 0.99 }}
-                            className={`flex min-h-[120px] sm:min-h-[160px] cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed transition-all ${paymentFileName || paymentFileUrl
-                              ? "border-success bg-success/5"
-                              : "border-border hover:border-primary/50 bg-muted/30 hover:bg-muted/50"
-                              } ${paymentUploading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                          >
-                            {paymentUploading ? (
-                              <div className="text-center">
-                                <motion.div
-                                  animate={{ rotate: 360 }}
-                                  transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
-                                >
-                                  <Loader2 className="mx-auto mb-3 sm:mb-4 h-10 w-10 sm:h-12 sm:w-12 text-primary" />
-                                </motion.div>
-                                <p className="text-base sm:text-lg font-medium text-foreground">Mengunggah bukti...</p>
-                                <p className="mt-2 text-sm text-muted-foreground">Mohon tunggu</p>
-                              </div>
-                            ) : paymentFileName || paymentFileUrl ? (
-                              <div className="text-center">
-                                <div className="mx-auto mb-3 sm:mb-4 h-10 w-10 sm:h-12 sm:w-12 rounded-2xl bg-success/10 flex items-center justify-center">
-                                  <FileText className="h-5 w-5 sm:h-6 sm:w-6 text-success" />
-                                </div>
-                                <p className="text-base sm:text-lg font-medium text-foreground">{paymentFileName || (paymentFileUrl ? 'Bukti terunggah' : '')}</p>
-                                <p className="mt-2 text-sm text-muted-foreground">✓ Bukti pembayaran siap</p>
-                              </div>
-                            ) : (
-                              <div className="text-center py-4">
-                                <div className="mx-auto mb-3 sm:mb-4 h-10 w-10 sm:h-12 sm:w-12 rounded-2xl bg-muted flex items-center justify-center">
-                                  <Upload className="h-5 w-5 sm:h-6 sm:w-6 text-muted-foreground" />
-                                </div>
-                                <p className="text-base sm:text-lg font-medium text-foreground">Pilih file bukti pembayaran</p>
-                                <p className="mt-2 text-sm text-muted-foreground">Didukung: PNG, JPEG, WEBP, atau PDF. <br /> (Maks 5MB)</p>
-                              </div>
-                            )}
-                          </motion.label>
-                        </div>
-                      </div>
-
-                      <div className="flex gap-2 sm:gap-3 pt-4">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setStep(3)}
-                          className="h-10 sm:h-12 px-4 sm:px-6"
-                        >
-                          <ArrowLeft className="mr-1 sm:mr-2 h-4 w-4" />
-                          Kembali
-                        </Button>
-                        <Button
-                          type="submit"
-                          disabled={submitting || paymentUploading || (!paymentFileName && !paymentFileUrl)}
-                          className="flex-1 h-10 sm:h-12 bg-gradient-to-r from-primary to-secondary hover:opacity-90"
-                        >
-                          {submitting ? (
-                            <>
-                              <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                              Memproses...
-                            </>
-                          ) : (
-                            <>
-                              <CheckCircle className="mr-2 h-5 w-5" />
-                              Kirim Pesanan
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-                </motion.div>
-              )}
-
-            </AnimatePresence>
-          </form>
+    <div className="max-w-[960px] mx-auto page-padding pt-6 md:pt-10 page-bottom">
+      <div className="mb-space6">
+        <h1 className="text-headlineMedium-emphasized md:text-headlineLarge-emphasized font-display text-[var(--md-sys-color-on-surface)]">
+          {COPY_PAGES.order.text001}
+        </h1>
+        <p className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] mt-space2">
+          {COPY_PAGES.order.text002}
+        </p>
+        <div className="mt-space3 p-space4 rounded-l bg-[var(--md-sys-color-primary-container)] text-[var(--md-sys-color-on-primary-container)] text-bodyMedium flex flex-wrap items-center justify-between gap-space2">
+          <p>{memberEmail ? `Masuk sebagai anggota ARSC (${memberEmail}). Pesanan anggota langsung masuk antrean cetak tanpa persetujuan operator; pembayaran tetap tercatat untuk verifikasi.` : <>Belum masuk sebagai anggota ARSC? <Link href="/member" className="font-semibold underline">Masuk untuk cetak langsung dan melihat riwayat</Link>.</>}</p>
         </div>
+
+        {/* §5 3-step Stepper */}
+        <ol className="mt-space6 grid grid-cols-3 gap-space2 min-h-[72px] items-center">
+          {stepLabels.map((label, idx) => {
+            const num = (idx + 1) as 1 | 2 | 3;
+            const done = step > num;
+            const current = step === num;
+            return (
+              <li
+                key={label}
+                aria-current={current ? 'step' : undefined}
+                className="flex flex-col items-center gap-1 text-center"
+              >
+                <span
+                  className={`relative w-8 h-8 rounded-full flex items-center justify-center text-labelMedium-emphasized ${
+                    done
+                      ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)]'
+                      : current
+                        ? 'text-[var(--md-sys-color-on-primary)]'
+                        : 'border border-[var(--md-sys-color-outline)] text-[var(--md-sys-color-outline)]'
+                  }`}
+                >
+                  {current && (
+                    <motion.span
+                      layoutId="order-stepper-indicator"
+                      transition={m3Transition('spatialDefault', reduced)}
+                      className="absolute inset-0 rounded-full bg-[var(--md-sys-color-primary)] -z-10"
+                    />
+                  )}
+                  {done ? <CheckCircleDuotone className="w-5 h-5" aria-hidden="true" /> : num}
+                </span>
+                <span className={current ? 'text-labelSmall-emphasized text-[var(--md-sys-color-primary)]' : 'text-labelSmall text-[var(--md-sys-color-on-surface-variant)]'}>
+                  {label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
       </div>
-    </PageTransition>
+
+      <form
+        onSubmit={handleSubmit}
+        className="grid grid-cols-1 lg:grid-cols-[592px_344px] gap-space6 items-start"
+      >
+        {/* Active Step Elevated Card */}
+        <div className="p-space5 md:p-space6 rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] shadow-elevation-1 min-w-0">
+          {error && (
+            <div
+              role="alert"
+              className="mb-space4 p-space3 rounded-m bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] flex items-start gap-space2 text-bodyMedium"
+            >
+              <WarningCircleDuotone className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <AnimatePresence mode="wait" initial={false}>
+            {step === 1 && (
+              <motion.div
+                key="step-1"
+                initial={prefersReduced ? false : { x: direction * 24, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={prefersReduced ? undefined : { x: direction * -24, opacity: 0 }}
+                transition={m3Transitions(prefersReduced)}
+                className="space-y-space5"
+              >
+                <div>
+                  <label htmlFor="customer_name" className="block text-labelLarge-emphasized mb-space2">
+                    {COPY_PAGES.order.text004}
+                  </label>
+                  <input
+                    ref={nameRef}
+                    id="customer_name"
+                    name="customer_name"
+                    autoComplete="name"
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    disabled={!!draft || busy}
+                    className="w-full h-14 px-space4 rounded-t-xs bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline)] text-bodyLarge focus:border-b-2 focus:border-[var(--md-sys-color-primary)] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="contact" className="block text-labelLarge-emphasized mb-space2">
+                    {COPY_PAGES.order.text005}
+                  </label>
+                  <input
+                    ref={contactRef}
+                    id="contact"
+                    name="contact"
+                    type="tel"
+                    autoComplete="tel"
+                    value={contact}
+                    onChange={(e) => setContact(e.target.value)}
+                    disabled={!!draft || busy}
+                    className="w-full h-14 px-space4 rounded-t-xs bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline)] text-bodyLarge focus:border-b-2 focus:border-[var(--md-sys-color-primary)] focus:outline-none"
+                  />
+                </div>
+
+                {/* PDF Dropzone */}
+                <div>
+                  <motion.label
+                    whileHover={reduced ? undefined : { scale: 1.01 }}
+                    transition={m3Transition('spatialFast', reduced)}
+                    style={getM3LayerVars('surface')}
+                    className="m3-control relative block min-h-[144px] p-space4 rounded-lPlus border-2 border-dashed border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-low)] flex flex-col items-center justify-center text-center cursor-pointer overflow-hidden"
+                  >
+                    <M3StateLayer />
+                    <input
+                      ref={pdfInputRef}
+                      id="document_file"
+                      type="file"
+                      accept="application/pdf"
+                      disabled={!!draft || busy}
+                      onChange={(e) => void handlePdfChange(e.target.files?.[0] ?? null)}
+                      className="sr-only"
+                    />
+                    {parsingPdf ? (
+                      <ArrowClockwiseDuotone className="w-8 h-8 text-[var(--md-sys-color-primary)] animate-spin mb-space2" aria-hidden="true" />
+                    ) : pageCount !== null ? (
+                      <svg className="w-8 h-8 text-[var(--md-custom-color-success)] mb-space2" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <motion.circle
+                          cx="12"
+                          cy="12"
+                          r="10"
+                          initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={m3Transition('effectsDefault', reduced)}
+                        />
+                        <motion.path
+                          d="m9 12 2 2 4-4"
+                          initial={reduced ? { pathLength: 1 } : { pathLength: 0 }}
+                          animate={{ pathLength: 1 }}
+                          transition={m3Transition('effectsSlow', reduced)}
+                        />
+                      </svg>
+                    ) : (
+                      <UploadSimpleDuotone className="w-8 h-8 text-[var(--md-sys-color-primary)] mb-space2" aria-hidden="true" />
+                    )}
+                    <span className="text-titleMedium-emphasized">{COPY_UI.dropzonePdf}</span>
+                    <span className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] mt-1">
+                      {parsingPdf
+                        ? 'Jumlah halaman sedang diperiksa'
+                        : pdfFile && pageCount !== null
+                          ? `${pdfFile.name} (${pageCount} halaman)`
+                          : COPY_UI.dropzonePdfHelper}
+                    </span>
+                  </motion.label>
+                </div>
+
+                {/* Copies */}
+                <div>
+                  <label htmlFor="copies" className="block text-labelLarge-emphasized mb-space2">
+                    Jumlah salinan
+                  </label>
+                  <input
+                    id="copies"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={copies}
+                    onChange={(e) => setCopies(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+                    disabled={!!draft || busy}
+                    className="w-32 h-14 px-space4 rounded-t-xs bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline)] text-bodyLarge font-code"
+                  />
+                </div>
+
+                {/* Segmented: Warna cetak */}
+                <div>
+                  <span className="block text-labelLarge-emphasized mb-space2">Warna cetak</span>
+                  <div role="radiogroup" aria-label="Warna cetak" className="flex h-12 rounded-full border border-[var(--md-sys-color-outline)] overflow-hidden">
+                    {([
+                      { id: 'bw', label: 'Hitam putih' },
+                      { id: 'color', label: 'Warna' },
+                    ] as const).map((opt) => {
+                      const active = colorMode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={!!draft || busy}
+                          onClick={() => setColorMode(opt.id)}
+                          style={getM3LayerVars('secondaryContainer')}
+                          className={`m3-control flex-1 h-full flex items-center justify-center gap-space2 text-labelLarge ${
+                            active
+                              ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
+                              : 'text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          <M3StateLayer />
+                          {active && <CheckCircleDuotone className="w-4 h-4" aria-hidden="true" />}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Segmented: Ukuran kertas */}
+                <div>
+                  <span className="block text-labelLarge-emphasized mb-space2">Ukuran kertas</span>
+                  <div role="radiogroup" aria-label="Ukuran kertas" className="flex h-12 rounded-full border border-[var(--md-sys-color-outline)] overflow-hidden">
+                    {ORDER_PAPER_OPTIONS.map((sz) => {
+                      const active = paperSize === sz;
+                      return (
+                        <button
+                          key={sz}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={!!draft || busy}
+                          onClick={() => setPaperSize(sz)}
+                          style={getM3LayerVars('secondaryContainer')}
+                          className={`m3-control flex-1 h-full flex items-center justify-center gap-space2 text-labelLarge ${
+                            active
+                              ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
+                              : 'text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          <M3StateLayer />
+                          {active && <CheckCircleDuotone className="w-4 h-4" aria-hidden="true" />}
+                          <span>{sz}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Segmented: Halaman per lembar */}
+                <div>
+                  <span className="block text-labelLarge-emphasized mb-space2">Halaman per lembar</span>
+                  <div role="radiogroup" aria-label="Halaman per lembar" className="flex h-12 rounded-full border border-[var(--md-sys-color-outline)] overflow-hidden">
+                    {([1, 2, 4] as const).map((n) => {
+                      const active = pagesPerSheet === n;
+                      return (
+                        <button
+                          key={n}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={!!draft || busy}
+                          onClick={() => setPagesPerSheet(n)}
+                          style={getM3LayerVars('secondaryContainer')}
+                          className={`m3-control flex-1 h-full flex items-center justify-center gap-space2 text-labelLarge ${
+                            active
+                              ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
+                              : 'text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          <M3StateLayer />
+                          {active && <CheckCircleDuotone className="w-4 h-4" aria-hidden="true" />}
+                          <span>{n}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Segmented: Orientasi */}
+                <div>
+                  <span className="block text-labelLarge-emphasized mb-space2">Orientasi</span>
+                  <div role="radiogroup" aria-label="Orientasi" className="flex h-12 rounded-full border border-[var(--md-sys-color-outline)] overflow-hidden">
+                    {([
+                      { id: 'portrait', label: 'Tegak' },
+                      { id: 'landscape', label: 'Mendatar' },
+                    ] as const).map((o) => {
+                      const active = orientation === o.id;
+                      return (
+                        <button
+                          key={o.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={!!draft || busy}
+                          onClick={() => setOrientation(o.id)}
+                          style={getM3LayerVars('secondaryContainer')}
+                          className={`m3-control flex-1 h-full flex items-center justify-center gap-space2 text-labelLarge ${
+                            active
+                              ? 'bg-[var(--md-sys-color-secondary-container)] text-[var(--md-sys-color-on-secondary-container)] font-bold'
+                              : 'text-[var(--md-sys-color-on-surface)]'
+                          }`}
+                        >
+                          <M3StateLayer />
+                          {active && <CheckCircleDuotone className="w-4 h-4" aria-hidden="true" />}
+                          <span>{o.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {pdfUrl && pageCount !== null && (
+                  <LivePDFPreview
+                    key={pdfUrl}
+                    fileUrl={pdfUrl}
+                    actualPages={pageCount}
+                    sheets={sheets ?? 0}
+                  />
+                )}
+
+                <div>
+                  <label htmlFor="notes" className="block text-labelLarge-emphasized mb-space2">
+                    Catatan untuk petugas (opsional)
+                  </label>
+                  <input
+                    id="notes"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    disabled={!!draft || busy}
+                    className="w-full h-14 px-space4 rounded-t-xs bg-[var(--md-sys-color-surface-container-highest)] border-b border-[var(--md-sys-color-outline)] text-bodyLarge"
+                  />
+                </div>
+
+                <div className="pt-space2 flex justify-end">
+                  <M3Pressable
+                    type="button"
+                    pair="primary"
+                    onClick={goStep1To2}
+                    className="h-12 px-6 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-labelLarge-emphasized w-full sm:w-auto"
+                  >
+                    {COPY_UI.step1Action}
+                  </M3Pressable>
+                </div>
+              </motion.div>
+            )}
+
+            {step === 2 && (
+              <motion.div
+                key="step-2"
+                initial={prefersReduced ? false : { x: direction * 24, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={prefersReduced ? undefined : { x: direction * -24, opacity: 0 }}
+                transition={m3Transitions(prefersReduced)}
+                className="space-y-space5"
+              >
+                <div className="p-space4 rounded-m bg-[var(--md-sys-color-surface-container)] space-y-1">
+                  <p className="text-bodyMedium font-code">
+                    {sheets} lembar × Rp {unitRate.toLocaleString('id-ID')}
+                  </p>
+                  <p className="text-titleMedium-emphasized">
+                    Estimasi biaya: <span className="font-code text-[var(--md-sys-color-primary)]">Rp {estimatedTotal?.toLocaleString('id-ID')}</span>
+                  </p>
+                  <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+                    {memberEmail ? 'Pembayaran tetap tercatat dan akan diverifikasi operator. ' : ''}{COPY_UI.qrisEstimate}
+                  </p>
+                </div>
+
+                <div className="flex flex-col items-center gap-space3">
+                  <div className="p-space3 bg-[var(--md-sys-color-surface)] rounded-lPlus border border-[var(--md-sys-color-outline-variant)] shadow-elevation-1 inline-block">
+                    <Image
+                      src="/qris-arsc.jpeg"
+                      alt={COPY_UI.qrisTitle}
+                      width={256}
+                      height={256}
+                      className="w-[min(256px,100%)] h-auto"
+                    />
+                  </div>
+                  <a
+                    href="/qris-arsc.jpeg"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] px-space5 text-labelLarge-emphasized min-h-12 inline-flex items-center justify-center shadow-elevation-1 hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                  >
+                    {COPY_UI.qrisOpen}
+                  </a>
+                </div>
+
+                {/* Proof Dropzone */}
+                <div>
+                  <label className="block min-h-[144px] p-space4 rounded-lPlus border-2 border-dashed border-[var(--md-sys-color-outline)] bg-[var(--md-sys-color-surface-container-low)] flex flex-col items-center justify-center text-center cursor-pointer">
+                    <input
+                      ref={proofInputRef}
+                      id="proof_file"
+                      type="file"
+                      accept="image/png,image/jpeg"
+                      disabled={busy}
+                      onChange={(e) => handleProofChange(e.target.files?.[0] ?? null)}
+                      className="sr-only"
+                    />
+                    {proofFile ? (
+                      <CheckCircleDuotone className="w-8 h-8 text-[var(--md-custom-color-success)] mb-space2" aria-hidden="true" />
+                    ) : (
+                      <ImageDuotone className="w-8 h-8 text-[var(--md-sys-color-primary)] mb-space2" aria-hidden="true" />
+                    )}
+                    <span className="text-titleMedium-emphasized">{COPY_UI.dropzoneProof}</span>
+                    <span className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] mt-1">
+                      {proofFile ? proofFile.name : COPY_UI.dropzoneProofHelper}
+                    </span>
+                  </label>
+                </div>
+
+                <div className="pt-space2 flex flex-col-reverse sm:flex-row justify-between gap-space3">
+                  <M3Pressable
+                    type="button"
+                    pair="surface"
+                    onClick={() => {
+                      setDirection(-1);
+                      setStep(1);
+                    }}
+                    className="h-12 px-6 rounded-full border border-[var(--md-sys-color-outline)] text-labelLarge-emphasized"
+                  >
+                    {COPY_UI.stepBack}
+                  </M3Pressable>
+                  <M3Pressable
+                    type="button"
+                    pair="primary"
+                    onClick={goStep2To3}
+                    className="h-12 px-6 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-labelLarge-emphasized"
+                  >
+                    {COPY_UI.step2Action}
+                  </M3Pressable>
+                </div>
+              </motion.div>
+            )}
+
+            {step === 3 && (
+              <motion.div
+                key="step-3"
+                initial={prefersReduced ? false : { x: direction * 24, opacity: 0 }}
+                animate={{ x: 0, opacity: 1 }}
+                exit={prefersReduced ? undefined : { x: direction * -24, opacity: 0 }}
+                transition={m3Transitions(prefersReduced)}
+                className="space-y-space5"
+              >
+                <div className="p-space4 rounded-m bg-[var(--md-sys-color-surface-container)] space-y-space2 text-bodyMedium">
+                  <div><strong>{COPY_PAGES.order.text004}:</strong> {customerName}</div>
+                  <div><strong>{COPY_PAGES.order.text005}:</strong> {contact}</div>
+                  <div><strong>{COPY_UI.dropzonePdf}:</strong> {pdfFile?.name} ({pageCount} hal)</div>
+                  <div><strong>Pengaturan:</strong> {copies}×, {colorMode === 'color' ? 'Warna' : 'Hitam putih'}, {paperSize}, {pagesPerSheet}-up, {orientation === 'portrait' ? 'Tegak' : 'Mendatar'}</div>
+                  <div><strong>Estimasi biaya:</strong> <span className="font-code">Rp {estimatedTotal?.toLocaleString('id-ID')}</span></div>
+                </div>
+
+                <label className="flex items-start gap-space3 cursor-pointer min-h-[48px]">
+                  <input
+                    ref={agreementRef}
+                    type="checkbox"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                    disabled={busy}
+                    className="w-6 h-6 mt-1 accent-[var(--md-sys-color-primary)]"
+                  />
+                  <span className="text-bodyMedium">{COPY_UI.orderAgreement}</span>
+                </label>
+
+                <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+                  {COPY_UI.orderWarning}
+                </p>
+
+                <div className="pt-space2 flex flex-col-reverse sm:flex-row justify-between gap-space3">
+                  <M3Pressable
+                    type="button"
+                    pair="surface"
+                    disabled={busy || !!draft}
+                    onClick={() => {
+                      setDirection(-1);
+                      setStep(2);
+                    }}
+                    className="h-12 px-6 rounded-full border border-[var(--md-sys-color-outline)] text-labelLarge-emphasized"
+                  >
+                    {COPY_UI.stepBack}
+                  </M3Pressable>
+                  <M3Pressable
+                    type="submit"
+                    pair="primary"
+                    disabled={busy}
+                    aria-busy={busy}
+                    className="h-12 px-6 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-labelLarge-emphasized"
+                  >
+                    {busy ? COPY_LOADING.submit : COPY_UI.stepSubmit}
+                  </M3Pressable>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* §6.2 Sticky Summary Filled Card */}
+        <aside className="lg:sticky lg:top-24 p-space5 md:p-space6 rounded-lPlus bg-[var(--md-sys-color-surface-container-highest)] text-[var(--md-sys-color-on-surface)] space-y-space4">
+          <h2 className="text-titleMedium-emphasized">{COPY_PAGES.order.text003}</h2>
+          <div className="space-y-space2 text-bodyMedium">
+            <div className="flex justify-between">
+              <span className="text-[var(--md-sys-color-on-surface-variant)]">Halaman PDF</span>
+              <span className="font-code">{pageCount !== null ? `${pageCount} hal` : '—'}</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--md-sys-color-on-surface-variant)]">Salinan</span>
+              <span className="font-code">{copies}×</span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-[var(--md-sys-color-on-surface-variant)]">Tarif</span>
+              <span className="font-code">Rp {unitRate.toLocaleString('id-ID')}</span>
+            </div>
+            <div className="pt-space3 border-t border-[var(--md-sys-color-outline-variant)] flex justify-between items-baseline">
+              <span className="text-titleSmall-emphasized">{COPY_PAGES.order.text024}</span>
+              <span className="text-amount-emphasized font-code text-[var(--md-sys-color-primary)]">
+                {estimatedTotal !== null ? (
+                  <CountUp
+                    value={estimatedTotal}
+                    duration={0.4}
+                    formatter={(n) => `Rp ${Math.round(n).toLocaleString('id-ID')}`}
+                  />
+                ) : (
+                  '—'
+                )}
+              </span>
+            </div>
+          </div>
+          <p className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)]">
+            {COPY_PAGES.order.text025}
+          </p>
+        </aside>
+      </form>
+    </div>
   );
 }
