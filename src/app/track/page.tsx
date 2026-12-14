@@ -93,7 +93,7 @@ export default function TrackPage() {
 
       {id && (
         <div className="pt-space2">
-          <OrderSuccessClient initialOrderId={id} />
+          <OrderSuccessClient initialOrderId={id} embedded />
         </div>
       )}
     </div>

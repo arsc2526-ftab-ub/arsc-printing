@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { transition, expiryStatus, assertFence, validateEvent, JobError, localDb, readJson, jobFailure, workerAuth } from '../src/lib/print-jobs'
+import { transition, expiryStatus, assertFence, validateEvent, adminActionSchema, sanitizeAdminResult, JobError, localDb, readJson, jobFailure, workerAuth } from '../src/lib/print-jobs'
 import { localUrl } from '../src/lib/supabase/service'
 
 test('hosted backend accepts only the configured HTTPS project', () => {
@@ -88,4 +88,30 @@ test('active print service accepts A4 and rejects F4 for new orders', async () =
  assert.equal(isOrderPaperAvailable('A4'),true)
  assert.equal(isOrderPaperAvailable('F4'),false)
  assert.deepEqual(ORDER_PAPER_OPTIONS,['A4'])
+})
+
+test('adminActionSchema accepts optional reason for reject_payment and sanitizeAdminResult strips internal paths', () => {
+  const valid = adminActionSchema.safeParse({ action: 'reject_payment', expectedVersion: 1, reason: 'Nominal transfer kurang' })
+  assert.equal(valid.success, true)
+  const tooLong = adminActionSchema.safeParse({ action: 'reject_payment', expectedVersion: 1, reason: 'x'.repeat(301) })
+  assert.equal(tooLong.success, false)
+  const sanitized = sanitizeAdminResult({
+    order: {
+      id: 'b969ec26-e046-4dbb-864f-2176237341f4',
+      status: 'queued',
+      file_path: 'orders/secret.pdf',
+      payment_proof_path: 'orders/proof.png',
+      file_url: 'https://internal.invalid/a',
+      payment_proof_url: 'https://internal.invalid/b',
+      creation_key: 'secret-key',
+      capability_hash: 'secret-cap',
+      request_hash: 'secret-req',
+    },
+    job: null,
+  })
+  const keys = Object.keys(sanitized.order)
+  for (const forbidden of ['file_path', 'payment_proof_path', 'file_url', 'payment_proof_url', 'creation_key', 'capability_hash', 'request_hash']) {
+    assert.equal(keys.includes(forbidden), false)
+  }
+  assert.equal(sanitized.order.status, 'queued')
 })

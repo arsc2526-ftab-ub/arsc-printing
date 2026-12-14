@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
-import { PrintWorker } from './main.mjs';
+import { PrintWorker, nextPollDelayMs } from './main.mjs';
 import { CupsPrinterAdapter } from './cups-printer.mjs';
 
 process.umask(0o077);
@@ -51,10 +51,15 @@ let stopping = false;
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopping = true; });
 if (!worker.state.acquireLock(workerId)) throw new Error('Worker already active');
 try {
-  await worker.recoverOnStartup();
+  let pendingRecovery = (await worker.recoverOnStartup()).some(r => r.action === 'deferred_network');
+  let consecutiveFailures = 0;
   do {
     try {
-      const job = await worker.claimJob();
+      if (pendingRecovery) {
+        pendingRecovery = (await worker.recoverOnStartup()).some(r => r.action === 'deferred_network');
+      }
+      const job = pendingRecovery ? null : await worker.claimJob();
+      consecutiveFailures = 0;
       if (job) {
         const result = await worker.processJob(job);
         if (process.argv.includes('--once') && !result.success) process.exitCode = 1;
@@ -63,10 +68,12 @@ try {
       }
     } catch (error) {
       if ([401, 403].includes(error.status) || process.argv.includes('--once')) throw error;
-      worker.log('warn', 'Claim failed, retrying on next poll');
+      consecutiveFailures++;
+      const waitMs = nextPollDelayMs(consecutiveFailures);
+      worker.log('warn', `Claim failed (attempt ${consecutiveFailures}), backing off ${waitMs}ms`);
     }
     if (process.argv.includes('--once') || stopping) break;
-    await delay(2500);
+    await delay(nextPollDelayMs(consecutiveFailures));
   } while (!stopping);
 } finally {
   worker.stopHeartbeat();

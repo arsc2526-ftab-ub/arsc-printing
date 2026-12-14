@@ -11,6 +11,10 @@ export const COPY_ORDER_STATUS = {
     "label": "Menunggu pemeriksaan",
     "sentence": "Petugas akan memeriksa pembayaran dan berkasmu."
   },
+  "queued": {
+    "label": "Masuk antrean cetak",
+    "sentence": "Pesanan anggota langsung masuk antrean cetak. Pembayaran tetap dicatat untuk verifikasi operator."
+  },
   "approved": {
     "label": "Masuk antrean cetak",
     "sentence": "Pesanan sudah disetujui dan menunggu diproses."
@@ -411,7 +415,7 @@ export const COPY_RECEIPT_EVENTS = {
   claim: 'Diambil perangkat cetak',
   submission_started: 'Mulai dikirim ke printer',
   submitted: 'Terkirim ke printer',
-  backend_completed: 'Selesai di printer (simulasi)',
+  backend_completed: 'Selesai di perangkat (perlu pemeriksaan hasil)',
   deliver: 'Diserahkan',
   failed: 'Gagal dicetak',
   needs_reconciliation: 'Perlu diperiksa petugas',

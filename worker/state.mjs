@@ -2,6 +2,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means process exists under another user; ESRCH means dead/non-existent.
+    return err && err.code === 'EPERM';
+  }
+}
+
 /**
  * WorkerState manages atomic journals and durability for print jobs.
  * Fsyncs before submission to guarantee intent is persisted before touching the adapter.
@@ -24,20 +36,43 @@ export class WorkerState {
 
   acquireLock(workerId) {
     const lockFile = this.getLockPath();
-    const pid = process.pid;
-    const content = JSON.stringify({ workerId, pid, timestamp: Date.now() });
+    const content = JSON.stringify({ workerId, pid: process.pid, timestamp: Date.now() });
+
+    const tryCreate = () => {
+      const fd = fs.openSync(lockFile, 'wx');
+      try {
+        fs.writeFileSync(fd, content, 'utf8');
+        fs.fsyncSync(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
+      return true;
+    };
 
     try {
-      const fd = fs.openSync(lockFile, 'wx');
-      fs.writeFileSync(fd, content, 'utf8');
-      fs.fsyncSync(fd);
-      fs.closeSync(fd);
-      return true;
+      return tryCreate();
     } catch (err) {
-      if (err.code === 'EEXIST') {
-        return false;
+      if (err.code !== 'EEXIST') throw err;
+      // Recover automatically from stale lock left behind by power-off / SIGKILL.
+      try {
+        const existing = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+        if (isProcessAlive(existing?.pid)) {
+          return false;
+        }
+      } catch {
+        // Corrupted/empty lock file from hard power loss -> treat as stale.
       }
-      throw err;
+      try {
+        fs.unlinkSync(lockFile);
+      } catch (unlinkErr) {
+        if (unlinkErr.code !== 'ENOENT') return false;
+      }
+      try {
+        return tryCreate();
+      } catch (retryErr) {
+        if (retryErr.code === 'EEXIST') return false;
+        throw retryErr;
+      }
     }
   }
 
@@ -46,7 +81,7 @@ export class WorkerState {
     if (fs.existsSync(lockFile)) {
       try {
         fs.unlinkSync(lockFile);
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
@@ -73,7 +108,7 @@ export class WorkerState {
       const dirFd = fs.openSync(this.stateDir, 'r');
       fs.fsyncSync(dirFd);
       fs.closeSync(dirFd);
-    } catch (e) {
+    } catch {
       // dir fsync on Windows can be noop or unsupported, safe to proceed
     }
   }
@@ -104,7 +139,7 @@ export class WorkerState {
         try {
           const content = JSON.parse(fs.readFileSync(full, 'utf8'));
           journals.push(content);
-        } catch (e) {
+        } catch {
           // ignore corrupted/partial
         }
       }

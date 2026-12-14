@@ -1,55 +1,47 @@
-"use client";
+'use client';
 
-import Link from "next/link";
-import { motion } from "@/components/animations";
-import { Button } from "@/components/ui/button";
-import { Home, AlertCircle } from "lucide-react";
+import Link from 'next/link';
+import { motion, useReducedMotion } from 'framer-motion';
+import { m3Transition } from '@/lib/motion';
+import { getM3LayerVars, M3StateLayer } from '@/components/m3';
+import { HouseDuotone, WarningCircleDuotone } from '@/components/icons';
 
 export default function NotFound() {
+  const reduced = useReducedMotion() === true;
+
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
-      <div className="text-center">
+    <div className="max-w-[720px] mx-auto page-padding py-16 md:py-24 flex items-center justify-center min-h-[60vh]">
+      <div className="w-full rounded-lPlus bg-[var(--md-sys-color-surface-container-low)] p-space6 md:p-space8 text-center space-y-space5 shadow-elevation-1">
         <motion.div
-          initial={{ scale: 0, rotate: -10 }}
-          animate={{ scale: 1, rotate: 0 }}
-          transition={{ type: "spring", bounce: 0.5 }}
-          className="mx-auto mb-8 h-24 w-24 rounded-2xl bg-gradient-to-br from-primary/20 to-secondary/20 flex items-center justify-center"
+          initial={reduced ? { opacity: 1 } : { scale: 0.9, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={m3Transition('spatialDefault', reduced)}
+          className="mx-auto w-16 h-16 rounded-l bg-[var(--md-sys-color-error-container)] text-[var(--md-sys-color-on-error-container)] flex items-center justify-center"
         >
-          <AlertCircle className="h-12 w-12 text-primary" />
+          <WarningCircleDuotone className="w-8 h-8" aria-hidden={true} />
         </motion.div>
-        
-        <motion.h1
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.2 }}
-          className="mb-2 text-8xl font-bold gradient-text"
-        >
-          404
-        </motion.h1>
-        
-        <motion.p
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3 }}
-          className="mb-8 text-xl text-muted-foreground"
-        >
-          Oops! Halaman tidak ditemukan
-        </motion.p>
-        
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4 }}
-          whileHover={{ scale: 1.02 }}
-          whileTap={{ scale: 0.98 }}
-        >
-          <Button asChild size="lg" className="rounded-xl h-12 bg-gradient-to-r from-primary to-secondary hover:opacity-90 transition-opacity">
-            <Link href="/">
-              <Home className="mr-2 h-5 w-5" />
-              Kembali ke Beranda
-            </Link>
-          </Button>
-        </motion.div>
+
+        <div className="space-y-space2">
+          <p className="text-labelLarge font-code text-[var(--md-sys-color-primary)]">404</p>
+          <h1 className="text-headlineMedium-emphasized font-display text-[var(--md-sys-color-on-surface)]">
+            Halaman tidak ditemukan
+          </h1>
+          <p className="text-bodyLarge text-[var(--md-sys-color-on-surface-variant)] max-w-[42ch] mx-auto">
+            Tautan yang kamu buka tidak tersedia atau sudah dipindahkan.
+          </p>
+        </div>
+
+        <div className="pt-space2 flex justify-center">
+          <Link
+            href="/"
+            style={getM3LayerVars('primary')}
+            className="m3-control h-12 px-6 rounded-full bg-[var(--md-sys-color-primary)] text-[var(--md-sys-color-on-primary)] text-labelLarge-emphasized inline-flex items-center justify-center gap-space2"
+          >
+            <M3StateLayer />
+            <HouseDuotone className="w-5 h-5" aria-hidden={true} />
+            <span>Kembali ke Beranda</span>
+          </Link>
+        </div>
       </div>
     </div>
   );

@@ -21,6 +21,21 @@ import LivePDFPreview from '@/components/LivePDFPreview';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 
+const DIRECT_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024;
+
+function toFriendlyUploadError(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) {
+    return 'Koneksi jaringan terputus saat mengunggah berkas. Isian formulirmu tetap tersimpan, periksa koneksi lalu coba kirim lagi.';
+  }
+  if (err instanceof Error && err.message) {
+    if (err.message.toLowerCase().includes('failed to fetch')) {
+      return 'Koneksi jaringan terputus. Isian formulirmu tetap tersimpan, periksa koneksi lalu coba kirim lagi.';
+    }
+    return err.message;
+  }
+  return fallback;
+}
+
 async function countPdfPagesSafe(file: File): Promise<number> {
   if (file.size > 10 * 1024 * 1024) {
     throw new Error(COPY_VALIDATION.pdfSize);
@@ -51,6 +66,7 @@ export default function OrderPage() {
   const [error, setError] = React.useState('');
   const [draft, setDraft] = React.useState<{ id: string; csrfToken?: string } | null>(null);
   const [docAcked, setDocAcked] = React.useState(false);
+  const [proofAcked, setProofAcked] = React.useState(false);
   const [idempotencyKey] = React.useState(() => crypto.randomUUID());
   const [memberEmail, setMemberEmail] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -103,6 +119,7 @@ export default function OrderPage() {
     if (pdfUrl) URL.revokeObjectURL(pdfUrl);
     setPdfUrl(null);
     setPdfFile(file);
+    setDocAcked(false);
     setPageCount(null);
     setError('');
     if (!file) return;
@@ -123,6 +140,7 @@ export default function OrderPage() {
 
   const handleProofChange = (file: File | null) => {
     setError('');
+    setProofAcked(false);
     if (!file) {
       setProofFile(null);
       return;
@@ -169,13 +187,115 @@ export default function OrderPage() {
 
   const goStep2To3 = () => {
     setError('');
-    if (!proofFile) {
+    if (!proofFile && !memberEmail) {
       setError(COPY_VALIDATION.proofMissing);
       proofInputRef.current?.focus();
       return;
     }
     setDirection(1);
     setStep(3);
+  };
+
+  const uploadViaPresign = async (
+    orderId: string,
+    kind: 'document' | 'proof',
+    file: File,
+    uploadHeaders: Record<string, string>,
+  ) => {
+    const presignRes = await fetch('/api/upload/presign', {
+      method: 'POST',
+      headers: { ...uploadHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId,
+        kind,
+        fileName: file.name,
+        mime: file.type,
+        size: file.size,
+      }),
+    });
+    const presignData = await presignRes.json().catch(() => null);
+    if (!presignRes.ok || !presignData?.signedUrl || !presignData?.path) {
+      throw new Error(
+        presignData?.error?.message ||
+          (presignRes.status >= 500
+            ? 'Layanan penyimpanan sedang tidak dapat dihubungi. Isian formulirmu tetap aman, coba lagi sebentar.'
+            : 'Gagal menyiapkan tautan unggah berkas. Coba lagi.'),
+      );
+    }
+
+    const putRes = await fetch(presignData.signedUrl, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': file.type,
+        'x-upsert': 'false',
+      },
+      body: file,
+    });
+    if (!putRes.ok) {
+      throw new Error(
+        'Berkas gagal diunggah ke penyimpanan. Periksa koneksi internet lalu coba kirim lagi.',
+      );
+    }
+
+    const finalizeRes = await fetch('/api/upload', {
+      method: 'POST',
+      headers: { ...uploadHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId,
+        kind,
+        path: presignData.path,
+        fileName: file.name,
+        mime: file.type,
+      }),
+    });
+    if (!finalizeRes.ok) {
+      const fData = await finalizeRes.json().catch(() => null);
+      throw new Error(
+        fData?.error?.message ||
+          (kind === 'document'
+            ? COPY_VALIDATION.invalidPdf
+            : 'Bukti pembayaran belum terunggah. Coba kirim lagi.'),
+      );
+    }
+  };
+
+  const uploadOrderFile = async (
+    orderId: string,
+    kind: 'document' | 'proof',
+    file: File,
+    uploadHeaders: Record<string, string>,
+  ) => {
+    if (file.size > DIRECT_UPLOAD_THRESHOLD_BYTES) {
+      await uploadViaPresign(orderId, kind, file, uploadHeaders);
+      return;
+    }
+
+    const form = new FormData();
+    form.append('orderId', orderId);
+    form.append('kind', kind);
+    form.append('file', file);
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers: uploadHeaders,
+      body: form,
+    });
+
+    if (res.status === 413) {
+      await uploadViaPresign(orderId, kind, file, uploadHeaders);
+      return;
+    }
+
+    if (!res.ok) {
+      const d = await res.json().catch(() => null);
+      throw new Error(
+        d?.error?.message ||
+          (res.status >= 500
+            ? 'Layanan unggah sedang sibuk. Isian formulirmu tetap tersimpan, coba lagi sebentar.'
+            : kind === 'document'
+              ? COPY_VALIDATION.invalidPdf
+              : 'Bukti pembayaran belum terunggah. Coba kirim lagi.'),
+      );
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -186,8 +306,12 @@ export default function OrderPage() {
       agreementRef.current?.focus();
       return;
     }
-    if (!pdfFile || !proofFile || pageCount === null) {
+    if (!pdfFile || pageCount === null) {
       setError(COPY_VALIDATION.pdfMissing);
+      return;
+    }
+    if (!proofFile && !memberEmail) {
+      setError(COPY_VALIDATION.proofMissing);
       return;
     }
 
@@ -214,9 +338,14 @@ export default function OrderPage() {
             user_note: notes.trim() || '',
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => null);
         if (!res.ok) {
-          throw new Error(data?.error?.message || 'Gagal menyiapkan pesanan.');
+          throw new Error(
+            data?.error?.message ||
+              (res.status >= 500
+                ? 'Server sedang sibuk menyiapkan pesanan. Isian formulirmu tetap aman, silakan coba lagi.'
+                : 'Gagal menyiapkan pesanan.'),
+          );
         }
         currentDraft = { id: data.id, csrfToken: data.csrfToken };
         setDraft(currentDraft);
@@ -229,38 +358,18 @@ export default function OrderPage() {
       if (memberSession?.access_token) uploadHeaders.Authorization = `Bearer ${memberSession.access_token}`;
 
       if (!docAcked) {
-        const docForm = new FormData();
-        docForm.append('orderId', currentDraft.id);
-        docForm.append('kind', 'document');
-        docForm.append('file', pdfFile);
-        const docRes = await fetch('/api/upload', {
-          method: 'POST',
-          headers: uploadHeaders,
-          body: docForm,
-        });
-        if (!docRes.ok) {
-          const d = await docRes.json().catch(() => null);
-          throw new Error(d?.error?.message || COPY_VALIDATION.invalidPdf);
-        }
+        await uploadOrderFile(currentDraft.id, 'document', pdfFile, uploadHeaders);
         setDocAcked(true);
       }
 
-      const proofForm = new FormData();
-      proofForm.append('orderId', currentDraft.id);
-      proofForm.append('kind', 'proof');
-      proofForm.append('file', proofFile);
-      const proofRes = await fetch('/api/upload', {
-        method: 'POST',
-        headers: uploadHeaders,
-        body: proofForm,
-      });
-      if (!proofRes.ok) {
-        throw new Error('Bukti pembayaran belum terunggah. Coba kirim lagi.');
+      if (proofFile && !proofAcked) {
+        await uploadOrderFile(currentDraft.id, 'proof', proofFile, uploadHeaders);
+        setProofAcked(true);
       }
 
       router.push(`/order-success?orderId=${encodeURIComponent(currentDraft.id)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mengirim pesanan.');
+      setError(toFriendlyUploadError(err, 'Gagal mengirim pesanan. Isian formulirmu tetap tersimpan, coba kirim lagi.'));
     } finally {
       setBusy(false);
     }
@@ -666,9 +775,15 @@ export default function OrderPage() {
                     ) : (
                       <ImageDuotone className="w-8 h-8 text-[var(--md-sys-color-primary)] mb-space2" aria-hidden="true" />
                     )}
-                    <span className="text-titleMedium-emphasized">{COPY_UI.dropzoneProof}</span>
+                    <span className="text-titleMedium-emphasized">
+                      {memberEmail ? `${COPY_UI.dropzoneProof} (opsional untuk anggota)` : COPY_UI.dropzoneProof}
+                    </span>
                     <span className="text-bodySmall text-[var(--md-sys-color-on-surface-variant)] mt-1">
-                      {proofFile ? proofFile.name : COPY_UI.dropzoneProofHelper}
+                      {proofFile
+                        ? proofFile.name
+                        : memberEmail
+                          ? 'Anggota dapat langsung kirim pesanan sekarang dan melunasi tagihan kemudian.'
+                          : COPY_UI.dropzoneProofHelper}
                     </span>
                   </label>
                 </div>

@@ -342,3 +342,17 @@ Per `AGENTS.md`, every session that changes code, schema, config, docs, or asset
 - Synthetic operator and ARSC member accounts remain in staging. Passwords are DPAPI-encrypted for the current Windows user at `E:\OpenBot\Shared\arsc-printing-staging-test-accounts.dpapi.json`; never put decrypted credentials in chat or Git.
 - Production read-only audit on `jyznguhencjwtzupxjjk`: `arsc_printing` absent, `public.user_roles` present, `public.is_admin()` is security-definer without fixed function `search_path`, `documents` bucket public, and 15 existing `storage.objects` policies. See `docs/sql/20261130_production_readonly_preflight.md`.
 - **Not production-ready**: code remains uncommitted and not on Vercel Preview; the integration worker used the fake printer adapter. SSH to `t530-arsc` timed out, so no physical CUPS print was submitted or observed. No SQL or deployment occurred in production.
+
+---
+
+## Update 2026-12-14 — Full Audit & End-to-End Remediation (Current Working Tree)
+
+- **Audit Reference:** `docs/FULL_AUDIT_2026-12-13.md`
+- **Completed in local working tree (`main`):**
+  - Security & DB hygiene: `supabase/.temp/` ignored in `.gitignore`; legacy `public.*` migrations moved to `docs/sql/archive_legacy_public/`; `/admin` middleware guard active in all environments; hardcoded `admin123` demo login removed; `assertOrigin` fail-closed; `scale_mode: 'fill'` rejected.
+  - End-to-end member & guest flows: `/order` member direct-print no longer forces proof upload; `OrderSuccessClient` sends `Authorization: Bearer`; `/member` links UUID + shows friendly status & `amount_due`; `/api/queue` counts `approved` + `queued`; `POST /api/upload/presign` + JSON finalization bypasses Vercel 4.5 MB limit safely; Vercel Cron `GET` + `vercel.json` `crons` configured; CUPS timeout dynamically scaled.
+  - UI/UX (M3 Expressive + `frontend-master`): `/admin` real tab views (`Pesanan` / `Rekap` / `Perangkat`), working `Keluar` (`signOut`), unified `TopAppBar` + `AdminShell` without gap/public footer, `reconcile` dialog, `acknowledgeDuplicateRisk: true` on `reprint`, Phosphor duotone icons, honest `backend_completed` badge/copy, `/not-found` migrated to M3, dead v1 components & `public/qris-ade.jpg` removed.
+- **Pending Owner-Approved Actions:**
+  1. Review & run `docs/sql/202612140001_printing_audit_fixes_preflight.sql` and `docs/sql/202612140001_printing_audit_fixes.sql` manually in Supabase SQL Editor (`jyznguhencjwtzupxjjk`).
+  2. Approve `git commit` & `git push` to deploy to Vercel (ensure `ARSC_APP_ORIGIN` and `CRON_SECRET` env vars are set in Vercel).
+  3. Run 1 live end-to-end physical test (Member & Guest) against `Brother_DCP_T220_USB` on `arsc-t530`.

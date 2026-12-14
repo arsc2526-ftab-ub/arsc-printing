@@ -1,5 +1,5 @@
 import type { PrintJob } from './print-job'
-export type OrderStatus = 'pending_verification' | 'approved' | 'delivered' | 'cancelled';
+export type OrderStatus = 'pending_verification' | 'approved' | 'queued' | 'delivered' | 'cancelled';
 
 export interface Order {
   id: string;

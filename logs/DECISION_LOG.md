@@ -1,4 +1,30 @@
-# Decision Log (Architecture Decision Records)
+﻿# Decision Log (Architecture Decision Records)
+### [DEC-030] Offline-Resilient Queue, Stale Lock Recovery, & Honest Worker Telemetry
+- **Date**: 2026-12-14
+- **Status**: Implemented & verified via E2E simulation (39 app tests + 16 worker tests); awaiting live physical test when `arsc-t530` powers on.
+- **Context**: The secretariat print host (`arsc-t530`) can power off or lose campus Wi-Fi unexpectedly. Previously, a stale `worker.lock` after power-off could cause an infinite crash loop on boot, network drops during startup recovery could drop local journals, and UI polling failures could disrupt operator/customer views.
+- **Decision**: Auto-clean stale dead-PID `worker.lock` files on boot, add bounded exponential backoff (2.5s-30s) + 15s request timeouts, retain recovery journals on network outage (`deferred_network`), expose honest queue aggregates (`readyJobsCount`, `oldestReadyAt`, `needsReconciliationCount`, `lastActivityAt`) without fake `Online` labels, and preserve loaded UI state during transient polling errors.
+- **Affected components**: `worker/state.mjs`, `worker/main.mjs`, `worker/run-cups.mjs`, `src/lib/queue-summary.ts`, `src/app/api/admin/workers/route.ts`, `src/app/api/queue/route.ts`, `src/app/order/page.tsx`, `src/app/admin/page.tsx`, `src/components/OrderSuccessClient.tsx`, `src/app/member/page.tsx`.
+### [DEC-029] Signed Private Upload URL for Files >4.5 MB on Vercel
+- **Date**: 2026-12-14
+- **Status**: Implemented locally; pending deploy & live verification.
+- **Context**: Vercel Serverless Functions enforce a hard 4.5 MB request body limit, causing valid 4.5-10 MiB PDFs and >4.5 MB payment proofs to fail with HTTP 413 when proxied through `/api/upload`.
+- **Decision**: Add `POST /api/upload/presign` issuing short-lived private signed upload URLs into `arsc_printing_documents` plus JSON finalization in `POST /api/upload` that still verifies magic bytes, page count, size, and SHA-256 server-side before enqueuing/approving.
+- **Affected components**: `src/app/api/upload/presign/route.ts`, `src/app/api/upload/route.ts`, `src/lib/storage.ts`.
+
+### [DEC-028] Complete `queued` State Machine & Hardened `arsc_printing` Privileges
+- **Date**: 2026-12-14
+- **Status**: Drafted in `docs/sql/202612140001_printing_audit_fixes.sql`; pending owner review & manual SQL Editor execution.
+- **Context**: Member direct-print orders (`status='queued'`) were omitted from `orders_active_pickup`, `assign_pickup_code()`, `/api/queue`, and `admin_print_action`, causing pickup-code collision risk and deadlocking operator recovery. Direct `SELECT` grants to `authenticated` also bypassed API field redaction.
+- **Decision**: Include `'queued'` across active pickup uniqueness, public queue counts, and operator recovery RPCs; allow `verify_payment` on both `queued` and `delivered`; strip storage paths from `admin_print_action`; and `REVOKE SELECT` on `arsc_printing.orders` and `print_jobs` from `authenticated`.
+- **Affected components**: `docs/sql/202612140001_printing_audit_fixes.sql`, `src/app/api/queue/route.ts`, `src/lib/print-jobs.ts`.
+
+### [DEC-027] Real Tab Navigation & Non-Local Middleware Guard for `/admin`
+- **Date**: 2026-12-14
+- **Status**: Implemented locally; passes static checks & unit tests.
+- **Context**: `/admin` previously bypassed middleware in non-local mode, kept a hardcoded `admin123` demo login fallback, used non-functional `#hash` anchors, lacked a working `Keluar` handler, and rendered the public footer.
+- **Decision**: Enforce session + `arsc_printing.is_admin()` guard in `src/lib/supabase/middleware.ts` across all environments, remove all `admin123` demo fallback code, replace `#hash` anchors with `AdminTabContext` real views (`Pesanan` / `Rekap` / `Perangkat`), wire `Keluar` to `supabase.auth.signOut()`, and hide the public footer on `/admin`.
+- **Affected components**: `src/lib/supabase/middleware.ts`, `src/components/shell/AdminShell.tsx`, `src/components/shell/TopAppBar.tsx`, `src/components/shell/Footer.tsx`, `src/app/admin/page.tsx`, `src/app/admin/login/page.tsx`.
 
 ### [DEC-027] Printing production student-domain role mapping and recovery gate
 - **Date**: 2026-11-30
@@ -184,7 +210,7 @@
 - **Status**: Accepted user color choice; implementation pending Stage1.
 - **Decision**: Replace seed #1B5E3C with #1E5AA8, keeping MCU0.4.0 TonalSpot2025 generation. Success uses explicit green roles, warning amber/yellow and error generated red. App mark tile uses new primaryContainer; existing logo artwork is not recolored.
 - **Rationale**: Brand blue must not erase recognizable status meaning. Measured interaction composites require fixed per-pair alpha overrides and no stacked ripple/state layers to preserve contrast.
-- **Affected**: M3_SPEC §0/1/2/2.1/2.2/3.1/5/6.3/8/10. No runtime code changed.
+- **Affected**: M3_SPEC Â§0/1/2/2.1/2.2/3.1/5/6.3/8/10. No runtime code changed.
 
 ### [DEC-018] Fidelity supersedes TonalSpot for academic-blue brand
 - **Date**: 2026-11-18
@@ -193,7 +219,7 @@
 - **Rationale**: Fidelity preserves the seed exactly in primaryContainer, unlike TonalSpot's pastel container. Primary is deliberately darker for contrast, so its scalar CAM16 distance is not lower than TonalSpot; no false proximity claim. Content has identical primary/container but purple tertiary; Fidelity warm complementary tertiary selected.
 - **Evidence**: Three-scheme comparison and450 state/pair measurements; Fidelity text4.54:1/control3.54:1 minimum. No runtime dependency or protocol changes.
 
-## 2026-11-18 — M3 Expressive Redesign Decisions (Stages 0–5)
+## 2026-11-18 â€” M3 Expressive Redesign Decisions (Stages 0â€“5)
 - **Palette**: Blue seed `#1E5AA8`; green reserved strictly for success status.
 - **Honesty & Simulation**: Enabled workers are never labeled "Online"; `NEXT_PUBLIC_ARSC_SIMULATION=true` displays explicit simulation disclosure on admin actions, receipt, and customer status pages.
 - **Technical Terms**: Raw event keys (`approve`, `claim`, `submission_started`, `submitted`, `backend_completed`) are mapped to human Indonesian labels via `COPY_RECEIPT_EVENTS` with `Pembaruan status` fallback.
@@ -204,7 +230,7 @@
 - **Status**: Accepted
 - **Context**: Active development on `feat/redesign-v2` spans print pipeline security, SQL migrations, a local worker, and M3 Expressive UI, while `main` still holds the legacy MVP. Maintainers and AI agents need one authoritative project handoff and explicit production deployment guardrails.
 - **Decision**:
-  1. Establish `docs/AI_HANDOFF_COMPLETE_CONTEXT.md` on `feat/redesign-v2` (linked from `AGENTS.md §0`) as the canonical entry point for ARSC Printing, aligned with sibling ARSC repositories.
+  1. Establish `docs/AI_HANDOFF_COMPLETE_CONTEXT.md` on `feat/redesign-v2` (linked from `AGENTS.md Â§0`) as the canonical entry point for ARSC Printing, aligned with sibling ARSC repositories.
   2. Document confirmed production decisions: production targets Vercel + **Supabase Cloud** (Option A, not the t530 stack); payments remain manual QRIS + proof verification with Midtrans deferred to a later phase.
   3. Mandate a read-only collision audit across all apps sharing the Supabase Cloud project (`halo-psdm`, `Rapor-ARSC-2025-2026`, `arsc-leaderboard`, `arsc-supabase-audit`) covering `orders`, `user_roles`, `is_admin()`, `documents`, and `storage.objects` policies before applying any migration, sequenced after initial Vercel deployment setup.
   4. Keep `main` (`28845fc`) untouched until explicit merge approval.
@@ -218,3 +244,5 @@
   1. Merge `feat/redesign-v2` into `main` and deploy `arsc-printing` to Vercel Production targeting shared Supabase Cloud (`jyznguhencjwtzupxjjk`, schema `arsc_printing`, bucket `arsc_printing_documents`).
   2. Assign `adesur@student.ub.ac.id` as Printing operator (`arsc_printing.user_roles = admin`) and all `@student.ub.ac.id` accounts in `auth.users` as verified ARSC members (`arsc_printing.member_memberships`), without modifying `public.user_roles`, `public.is_admin()`, or shared `documents` storage policies.
   3. Require a full encrypted PostgreSQL snapshot prior to production SQL execution, and defer physical CUPS print verification until `t530-arsc` is powered on.
+
+

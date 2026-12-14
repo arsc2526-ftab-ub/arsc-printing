@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { CupsPrinterAdapter } from './cups-printer.mjs';
+import { CupsPrinterAdapter, computeCompletionTimeoutMs, MIN_COMPLETION_TIMEOUT_MS, MAX_COMPLETION_TIMEOUT_MS } from './cups-printer.mjs';
 
 test('CUPS maps supported print settings and persists a replayable receipt', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arsc-cups-'));
@@ -86,4 +86,14 @@ test('CUPS reports PAPER_OUT when printer IPP state says media is empty', async 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('CUPS dynamic completion timeout enforces >= 300000ms floor and scales with job volume', () => {
+  assert.equal(computeCompletionTimeoutMs({}), MIN_COMPLETION_TIMEOUT_MS);
+  assert.equal(computeCompletionTimeoutMs({ copies: 1, pages: 5, colorMode: 'bw' }), MIN_COMPLETION_TIMEOUT_MS);
+  const heavyColor = computeCompletionTimeoutMs({ copies: 5, pages: 20, colorMode: 'color', layout: '1-up' });
+  assert.ok(heavyColor > MIN_COMPLETION_TIMEOUT_MS);
+  assert.ok(heavyColor <= MAX_COMPLETION_TIMEOUT_MS);
+  const capped = computeCompletionTimeoutMs({ copies: 100, pages: 500, colorMode: 'color', layout: '1-up' });
+  assert.equal(capped, MAX_COMPLETION_TIMEOUT_MS);
 });

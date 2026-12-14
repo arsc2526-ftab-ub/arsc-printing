@@ -8,12 +8,21 @@ export function equalSecret(a:string,b:string){
   return timingSafeEqual(x,y)
 }
 export function assertOrigin(request:Request){
-  const hostedAppOrigin=process.env.ARSC_APP_ORIGIN
-    ?? (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined)
-  if(hostedAppOrigin&&process.env.ARSC_LOCAL_MODE!=='true'){
-    const origin=URL.parse(hostedAppOrigin)
-    if(!origin||origin.protocol!=='https:'||origin.origin!==hostedAppOrigin||
-      request.headers.get('host')!==origin.host||request.headers.get('origin')!==origin.origin)throw new JobError('FORBIDDEN',403)
+  if(process.env.ARSC_LOCAL_MODE!=='true'){
+    const rawOrigins=process.env.ARSC_APP_ORIGIN?.trim()
+    if(!rawOrigins)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
+    const allowed=rawOrigins.split(',').map(v=>v.trim()).filter(Boolean)
+    if(!allowed.length)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
+    const parsedOrigins:URL[]=[]
+    for(const item of allowed){
+      const origin=URL.parse(item)
+      if(!origin||origin.protocol!=='https:'||origin.origin!==item||origin.username||origin.password)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
+      parsedOrigins.push(origin)
+    }
+    const reqHost=request.headers.get('host')
+    const reqOrigin=request.headers.get('origin')
+    const matched=parsedOrigins.some(origin=>reqHost===origin.host&&reqOrigin===origin.origin)
+    if(!matched)throw new JobError('FORBIDDEN',403)
     return
   }
   const target=new URL(request.url)
@@ -104,6 +113,7 @@ export async function workerAuth(request:Request){
   if(error||!data||!data.enabled||!/^[a-f0-9]{64}$/.test(data.credential_hash)||!equalSecret(sha256(m[2]),data.credential_hash))throw new JobError('UNAUTHENTICATED',401)
   return {db,worker:data,secret:m[2]}
 }
+const customerOrderSelect='id,status,version,revision,payment_status,pickup_code,member_id,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,layout,file_sha256,amount_due,actual_pages,created_at,estimated_time,print_jobs(revision,status,last_error_code)'
 export async function customerAuth(request:Request,id:string,mutation=false){
   if(!z.string().uuid().safeParse(id).success)throw new JobError('INVALID_INPUT',400)
   if(mutation)assertOrigin(request)
@@ -114,7 +124,7 @@ export async function customerAuth(request:Request,id:string,mutation=false){
     if(authError||!user||!user.email_confirmed_at)throw new JobError('UNAUTHENTICATED',401)
     const {data:membership,error:memberError}=await db.from('member_memberships').select('user_id').eq('user_id',user.id).eq('status','verified').maybeSingle()
     if(memberError||!membership)throw new JobError('FORBIDDEN',403)
-    const {data:owned,error}=await db.from('orders').select('id,status,version,pickup_code,member_id,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,layout,file_sha256,amount_due,actual_pages,created_at,estimated_time').eq('id',id).eq('member_id',user.id).maybeSingle()
+    const {data:owned,error}=await db.from('orders').select(customerOrderSelect).eq('id',id).eq('member_id',user.id).maybeSingle()
     if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
     if(!owned)throw new JobError('FORBIDDEN',403)
     return {db,order:owned,token:''}
@@ -122,19 +132,42 @@ export async function customerAuth(request:Request,id:string,mutation=false){
   const token=cookieToken(request,id)
   if(!token)throw new JobError('FORBIDDEN',403)
   if(mutation)assertCsrf(request,token)
-  const {data:order,error}=await db.from('orders').select('id,status,version,pickup_code,member_id,capability_hash,file_path,file_deleted,payment_proof_path,payment_proof_deleted,copies,color_mode,layout,file_sha256,amount_due,actual_pages,created_at,estimated_time').eq('id',id).maybeSingle()
+  const {data:order,error}=await db.from('orders').select(`${customerOrderSelect},capability_hash`).eq('id',id).maybeSingle()
   if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
   if(!order||!order.capability_hash||!equalSecret(sha256(token),order.capability_hash)||!Number.isFinite(Date.parse(order.created_at))||Date.now()-Date.parse(order.created_at)>7*86400000)throw new JobError('FORBIDDEN',403)
   return {db,order,token}
 }
 const orderSchema=z.object({customer_name:z.string().trim().min(1).max(100),contact:z.string().trim().min(1).max(100),
  copies:z.number().int().min(1).max(100),color_mode:z.enum(['bw','color']),paper_size:z.enum(['A4','F4']),
- layout:z.enum(['1-up','2-up','4-up']).default('1-up'),scale_mode:z.enum(['fit','fill','100']).default('fit'),
+ layout:z.enum(['1-up','2-up','4-up']).default('1-up'),scale_mode:z.enum(['fit','100']).default('fit'),
  orientation:z.enum(['portrait','landscape']).default('portrait'),user_note:z.string().max(500).default('')}).strict()
 export function parseOrder(input:unknown){const p=orderSchema.safeParse(input);if(!p.success)throw new JobError('INVALID_INPUT',400);return p.data}
 export function customerOrder(order:Record<string,unknown>){
- return {id:order.id,status:order.status,version:order.version,pickupCode:order.pickup_code,created_at:order.created_at,estimated_time:order.estimated_time,amount_due:order.amount_due}
+ const rawJobs=Array.isArray(order.print_jobs)?order.print_jobs:[]
+ const revision=typeof order.revision==='number'?order.revision:null
+ const printJobs=rawJobs
+  .filter((j):j is Record<string,unknown>=>Boolean(j&&typeof j==='object'))
+  .map(j=>({
+   revision:typeof j.revision==='number'?j.revision:null,
+   status:typeof j.status==='string'?j.status:null,
+   last_error_code:typeof j.last_error_code==='string'?j.last_error_code:null,
+  }))
+  .sort((a,b)=>(b.revision??0)-(a.revision??0))
+ const currentJob=(revision!==null?printJobs.find(j=>j.revision===revision):undefined)??printJobs[0]??null
+ return {
+  id:order.id,
+  status:order.status,
+  version:order.version,
+  pickupCode:order.pickup_code,
+  created_at:order.created_at,
+  estimated_time:order.estimated_time,
+  amount_due:order.amount_due,
+  payment_status:order.payment_status??undefined,
+  print_jobs:printJobs.length>0?printJobs:undefined,
+  printJobStatus:currentJob?.status??undefined,
+  printJobErrorCode:currentJob?.last_error_code??undefined,
+ }
 }
-export function requireCron(request:Request,secret:string|undefined=process.env.ARSC_LOCAL_CRON_SECRET){
+export function requireCron(request:Request,secret:string|undefined=process.env.CRON_SECRET||process.env.ARSC_LOCAL_CRON_SECRET){
   if(!secret||!equalSecret(request.headers.get('authorization')??'','Bearer '+secret))throw new JobError('UNAUTHENTICATED',401)
 }

@@ -7,6 +7,18 @@ import { execFile } from 'node:child_process';
 
 const execFileAsync = promisify(execFile);
 const QUEUE_PATTERN = /^[A-Za-z0-9_.-]{1,64}$/;
+export const MIN_COMPLETION_TIMEOUT_MS = 300000;
+export const MAX_COMPLETION_TIMEOUT_MS = 1800000;
+
+export function computeCompletionTimeoutMs(options = {}) {
+  const copies = Number.isInteger(options?.copies) && options.copies > 0 ? options.copies : 1;
+  const pages = Number.isInteger(options?.pages) && options.pages > 0 ? options.pages : 10;
+  const numberUp = { '1-up': 1, '2-up': 2, '4-up': 4 }[options?.layout] || 1;
+  const sheets = Math.ceil(pages / numberUp) * copies;
+  const perSheetMs = options?.colorMode === 'color' ? 15000 : 8000;
+  const computed = sheets * perSheetMs + 120000;
+  return Math.min(MAX_COMPLETION_TIMEOUT_MS, Math.max(MIN_COMPLETION_TIMEOUT_MS, computed));
+}
 
 /** CUPS adapter. A durable local receipt is the idempotency boundary; after a
  * crash before receipt persistence the worker must reconcile, never resubmit. */
@@ -66,11 +78,12 @@ export class CupsPrinterAdapter {
     return args;
   }
 
-  async waitForCompletion(backendJobId, { timeoutMs = 120000, intervalMs = 2000 } = {}) {
+  async waitForCompletion(backendJobId, { timeoutMs, intervalMs = 2000, options } = {}) {
     const prefix = this.queue + '-';
     const jobNumber = backendJobId.startsWith(prefix) ? backendJobId.slice(prefix.length) : '';
     if (!/^[1-9][0-9]*$/.test(jobNumber)) throw new Error('Invalid CUPS receipt');
-    const deadline = Date.now() + timeoutMs;
+    const effectiveTimeoutMs = timeoutMs ?? computeCompletionTimeoutMs(options);
+    const deadline = Date.now() + effectiveTimeoutMs;
     do {
       const result = await this.run('ipptool', ['-tv', 'ipp://localhost/jobs/' + jobNumber,
         '/usr/share/cups/ipptool/get-job-attributes.test'], { timeout: 5000, windowsHide: true });

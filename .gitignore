@@ -53,3 +53,6 @@ worker-receipts/
 
 # Isolated t530 simulation secrets
 .env.arsc-sim
+
+# Supabase CLI temp metadata (never commit)
+supabase/.temp/

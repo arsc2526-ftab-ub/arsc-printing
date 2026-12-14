@@ -1,3 +1,25 @@
+﻿### [2026-12-14 11:40 WIB] [Vero, Reno, Lumi / Offline-Queue Hardening & E2E Resilience]
+- **Status DB Produksi**: Owner mengonfirmasi kedua SQL (`202612140001_printing_audit_fixes_preflight.sql` & `202612140001_printing_audit_fixes.sql`) sudah dijalankan di Supabase `arsc` (`jyznguhencjwtzupxjjk`).
+- **Hardening Backend & Worker (Reno)**:
+  - Menambahkan `src/lib/queue-summary.ts` serta ringkasan antrean jujur (`readyJobsCount`, `inProgressJobsCount`, `needsReconciliationCount`, `oldestReadyAt`, `lastActivityAt`) pada `/api/admin/workers` & `/api/queue` tanpa mengubah skema DB.
+  - Memperbaiki `worker/state.mjs` (`acquireLock()` membersihkan stale `worker.lock` dari PID mati pasca-mati listrik agar tidak crash loop), menambah `AbortSignal.timeout(15s)`, backoff eksponensial `2.5s..30s` (`nextPollDelayMs`), retensi jurnal saat pemulihan tertunda jaringan (`deferred_network`), serta normalisasi error transien RPC ke `503 LOCAL_BACKEND_UNAVAILABLE`.
+  - Menambah E2E `tests/offline-queue-e2e.test.ts` & Test 10 di `worker/worker.test.mjs` (simulasi server sekretariat mati -> order anggota & tamu antre bersih -> server hidup & stale lock pulih -> cetak tanpa duplikasi -> crash pre/post-submit & `reconcile`).
+- **Hardening Frontend UX (Lumi)**:
+  - `/order` otomatis memakai `POST /api/upload/presign` + finalisasi JSON untuk file >4 MB (dan fallback `413`) tanpa menghapus isian form saat gagal.
+  - `/order-success`, `/track`, `/member`, dan `/admin` menampilkan pesan tenang & jujur saat job `ready` menunggu perangkat sekretariat aktif, mempertahankan data layar saat polling 15 detik gagal sementara, dan mereset loading state tombol admin di blok `finally`.
+- **Batas**: Server sekretariat `arsc-t530` sedang mati sehingga uji cetak fisik nyata menunggu perangkat menyala kembali; belum `git commit`/`push` (menunggu izin owner).
+### [2026-12-14 WIB] [Vero, Reno, Lumi, Kael / Full Audit & End-to-End Remediation]
+- **Tujuan**: Menjalankan audit menyeluruh berbasis bukti (UI/UX, alur cetak end-to-end, backend/worker, keamanan/DB) dan menyelesaikan seluruh temuan P0/P1/P2 di working tree lokal.
+- **Laporan Audit**: Disimpan di `docs/FULL_AUDIT_2026-12-13.md` (9 klaster P0, 10 klaster P1, 5 P2).
+- **Perubahan Backend, Keamanan & Worker (Reno)**:
+  - Menambahkan `supabase/.temp/` ke `.gitignore` dan memindahkan migrasi legacy `public.*` (`202611180001..0003`) ke `docs/sql/archive_legacy_public/`.
+  - Menyiapkan draf SQL manual aditif `docs/sql/202612140001_printing_audit_fixes.sql` + preflight `docs/sql/202612140001_printing_audit_fixes_preflight.sql` (status `queued` di `orders_active_pickup`, `assign_pickup_code()`, `admin_print_action`, `member_admin_payment_action` untuk `queued`/`delivered`, strip path internal, `REVOKE SELECT` tabel dari `authenticated`). Belum dieksekusi ke DB produksi.
+  - Mengaktifkan guard `/admin` di `src/lib/supabase/middleware.ts` untuk semua environment, memperketat `assertOrigin` (fail-closed tanpa fallback `VERCEL_URL`), menolak `scale_mode: 'fill'`, menyertakan status ringkas `print_jobs` di `customerOrder`, menyelaraskan `reject_payment` (`reason` opsional) & `sanitizeAdminResult`, memasukkan `queued` di `/api/queue`, mendukung cancel order oleh anggota, menambah *signed upload URL* privat (`POST /api/upload/presign` + finalisasi JSON di `/api/upload`) untuk berkas >4.5 MB, mendukung `GET` terautentikasi `CRON_SECRET` + jadwal `crons` di `vercel.json`, dan menaikkan timeout dinamis CUPS di `worker/cups-printer.mjs`.
+- **Perubahan Frontend UI/UX M3 Expressive + frontend-master (Lumi)**:
+  - Merombak `AdminShell.tsx`, `TopAppBar.tsx`, `Footer.tsx`, dan `admin/page.tsx`: tab nyata `Pesanan / Rekap / Perangkat`, panel khusus `Perangkat` jujur (status registrasi DB), tombol `Keluar` terhubung `signOut()`, header-sidebar menyatu tanpa celah, footer publik disembunyikan di `/admin`, filter & aksi untuk order `queued`, `acknowledgeDuplicateRisk: true` pada `reprint`, hapus fallback `'fake'`, dialog `reconcile`, ganti 16 ikon `lucide-react` ke Phosphor duotone, dan polling 15 detik.
+  - Memperbaiki `admin/login/page.tsx` (hapus total fallback `admin123`/`localStorage`, ikon password, `router.push('/admin')`), `order/page.tsx` (anggota tidak dipaksa unggah bukti bayar), `OrderSuccessClient.tsx` & `track/page.tsx` (kirim `Authorization: Bearer`, progres `print_jobs`, status `cancelled` merah, hapus padding/tombol ganda, tombol segarkan + polling), `member/page.tsx` (link UUID, label & ikon status ramah pengguna, `amount_due`, loading state), `StatusBadge.tsx` & `copy.ts` (kejujuran `backend_completed`, token M3, hapus `(simulasi)`), serta migrasi `not-found.tsx` ke M3 dan hapus komponen mati v1 + `public/qris-ade.jpg`.
+- **Dokumentasi & Log (Vero)**: Memperbarui `logs/ACTIVITY_LOG.md`, `logs/DECISION_LOG.md`, `logs/CHANGELOG.md`, `docs/AI_HANDOFF_COMPLETE_CONTEXT.md`, dan `.env.local.example`.
+- **Batas**: Belum `git commit`/`push` dan belum menjalankan SQL manual `202612140001_printing_audit_fixes.sql` di produksi (menunggu izin owner).
 ### [2026-11-30 WIB] [Reno / Production snapshot, account mapping, and release state]
 - **Tujuan**: Menindaklanjuti izin owner untuk menyiapkan snapshot riil, pemetaan anggota mahasiswa, dan finalisasi rilis Printing.
 - **Evidence akun**: Query agregat read-only production `auth.users` menemukan 30 email domain `@student.ub.ac.id` (27 confirmed); akun target operator ada satu dan confirmed. Daftar email/UUID tidak diekspor ke log.
@@ -9,7 +31,7 @@
 ### [2026-11-30 12:22 WIB] [Reno / Staging anggota ARSC + audit produksi]
 - **Tujuan**: Menautkan akun anggota terverifikasi ke order, mengantrekan order anggota tanpa menunggu pembayaran/operator, mempertahankan gate tamu, dan menyiapkan bukti staging serta preflight produksi.
 - **Aksi**: Tambah route riwayat anggota dan pemeriksaan owner/auth, SQL namespaced untuk keanggotaan/queue/payment/delivery, rollback ber-guard, serta E2E staging. Terapkan dua SQL additive ke `arsc-test`; buat akun operator dan anggota sintetis; simpan kredensial ber-password terenkripsi DPAPI di `E:\OpenBot\Shared`. Audit catalog produksi hanya-baca; tidak mengubah file UI.
-- **Verifikasi**: Typecheck, lint, build dan unit/worker suites lulus. Integrasi nyata ke Auth/PostgREST/Storage staging melewati order anggota → job siap dengan payment pending → worker Node → operator tandai lunas; tamu menunggu proof + operator; anggota ditolak dari admin dan order tamu. Test cleanup menghapus hanya fixtures yang dibuatnya; satu order staging lama tetap ada.
+- **Verifikasi**: Typecheck, lint, build dan unit/worker suites lulus. Integrasi nyata ke Auth/PostgREST/Storage staging melewati order anggota â†’ job siap dengan payment pending â†’ worker Node â†’ operator tandai lunas; tamu menunggu proof + operator; anggota ditolak dari admin dan order tamu. Test cleanup menghapus hanya fixtures yang dibuatnya; satu order staging lama tetap ada.
 - **Batas**: Adapter printer pada integrasi memakai fake backend. SSH ke `t530-arsc` timeout, sehingga belum ada submit fisik/CUPS; Vercel Preview belum menjalankan revisi ini karena tidak ada commit/deploy. Production hanya dibaca.
 
 ### [2026-11-29 08:32 WIB] [Lumi / Audit UI menyeluruh]
@@ -33,7 +55,7 @@
 ### [2026-11-26 WIB] [Reno / Local E2E cleanup hardening and rerun]
 - **Goal**: Re-run the full synthetic customer/admin/worker flow after local queue hardening and prevent fake E2E runs from leaving test orders, uploads, identities, workers, or temp state behind.
 - **Changes**: `supabase/tests/e2e.integration.test.ts` now stores worker state under `E:/OpenBot/tmp/arsc-printing-e2e` and cleans up only the exact synthetic order, its private uploaded objects, associated jobs/events, worker, auth role/user, and its uniquely-created worker state directory in `finally`. The API E2E opt-in now uses its own local API/Supabase environment gate instead of `ARSC_DB_TEST_URL`, so it cannot accidentally enable unrelated SQL/service integration tests. Physical-test records remain retained for operator reconciliation when completion is uncertain.
-- **Verification**: Full fake E2E passed against the loopback staging app and local Supabase (`pending_verification` → uploads → admin verify/approve → signed private-file fetch → real Node worker with fake printer → `backend_completed` → delivered). Post-run REST checks found 0 rows for the synthetic order/job; `/api/queue` returned 0; Epson CUPS was idle with no incomplete jobs; test-state directory was empty. `bun run test` (35 pass, 3 integration skips, 14 worker/CUPS pass), `bun run typecheck`, `bun run lint`, `bun run build`, copy/token checks, and `git diff --check` passed.
+- **Verification**: Full fake E2E passed against the loopback staging app and local Supabase (`pending_verification` â†’ uploads â†’ admin verify/approve â†’ signed private-file fetch â†’ real Node worker with fake printer â†’ `backend_completed` â†’ delivered). Post-run REST checks found 0 rows for the synthetic order/job; `/api/queue` returned 0; Epson CUPS was idle with no incomplete jobs; test-state directory was empty. `bun run test` (35 pass, 3 integration skips, 14 worker/CUPS pass), `bun run typecheck`, `bun run lint`, `bun run build`, copy/token checks, and `git diff --check` passed.
 - **Boundary**: No physical job was submitted in this rerun; prior Epson job 10 was not resent or altered. All activity remained local; no Cloud/Vercel/production change and no commit/push.
 
 ### [2026-11-26 WIB] [Reno / Restore customer PDF preview]
@@ -47,7 +69,7 @@
 - **Goal**: Fix the local staging foundation and exercise a realistic, explicitly fictional student order through the website, admin, worker, and Epson.
 - **Root cause/fix**: Existing SSH tunnels owned `127.0.0.1:18480` and `:18432`, colliding with the Supabase staging API/database ports. Requests to the API tunnel reached an unrelated Envoy and database health checks stalled. Moved only the ARSC Printing staging API/database to `18490`/`18492`, applied the four Printing migrations to the isolated local database, and corrected the local launcher to use the CLI's JWT `ANON_KEY` and `SERVICE_ROLE_KEY` fields. Disabled nonessential local analytics after Vector repeatedly exited while trying to reach Docker over an unavailable IPv6 endpoint.
 - **E2E**: The local website accepted a clearly labeled fictional student guest order for a substantive three-page A4 assignment, uploaded the document and a test payment-proof image to the private staging bucket, and a synthetic admin session verified/approved it. The worker on `t530-arsc` downloaded the private document, verified its SHA-256, and submitted it to Epson queue `ARSC_L3210`.
-- **Verification**: End-to-end test passed (1/1, 74 seconds). CUPS reported `ARSC_L3210-9` completed and queue idle. The exact printed PDF was saved at `E:\OpenBot\Shared\arsc-printing-simulasi-tugas-a4-3-halaman.pdf` and re-opened: 3 pages, each exactly A4 (595.28 × 841.89 pt).
+- **Verification**: End-to-end test passed (1/1, 74 seconds). CUPS reported `ARSC_L3210-9` completed and queue idle. The exact printed PDF was saved at `E:\OpenBot\Shared\arsc-printing-simulasi-tugas-a4-3-halaman.pdf` and re-opened: 3 pages, each exactly A4 (595.28 Ã— 841.89 pt).
 - **Cleanup**: A failed preflight attempt's synthetic order/job was removed. The successful test removed its synthetic admin/Auth user, order, job/events, worker, document/proof objects. Follow-up local DB counts were zero for orders, jobs, workers, synthetic admin roles/users, and bucket objects. After restarting with analytics disabled, local Auth and `/api/queue` returned HTTP 200 and the staging containers stayed up without Vector.
 - **Boundary / remaining check**: No real payment was made; admin verification was part of the synthetic exercise. CUPS completion and queue idle are verified, but I cannot visually inspect the paper output; the user should compare the printed sheet with the attached PDF for page count, text, margins, and scaling. Brother remains disconnected. All changes and services are local; no Supabase Cloud, Vercel, production data, or Git history changed.
 
@@ -141,7 +163,7 @@
 - **Goal**: Compare TonalSpot, Fidelity and Content once and freeze a more faithful blue brand.
 - **Actions**: One MCU0.4.0 comparison run with seed #1E5AA8, requested spec2025, contrast0, phone. Fidelity/Content actually fall back to2021 in the official package; documented rather than claiming2025 output. Chose Fidelity: primaryContainer matches seed in both themes; primary retains saturated blue with accessible tone.
 - **Verification**: 49 roles per theme,110 generated-pair states +40 semantic states for each of three schemes (450 measurements). All pass with fixed alpha overrides. Fidelity text minimum4.54:1, control minimum3.54:1. CAM16.distance records both primary and container distances. Document checker and whitespace check exit0. No rendered UI acceptance claimed.
-- **Files**: M3_SPEC §1/2/2.1/2.2/new2.3/10 plus mandatory logs. No UI/API/DB/worker edits; green/amber semantic roles unchanged. Temp comparison source/output under E:/OpenBot/tmp/arsc-m3-tokens.
+- **Files**: M3_SPEC Â§1/2/2.1/2.2/new2.3/10 plus mandatory logs. No UI/API/DB/worker edits; green/amber semantic roles unchanged. Temp comparison source/output under E:/OpenBot/tmp/arsc-m3-tokens.
 
 
 ### [2026-11-18 18:01] [Atlas / M3 blue palette revision]
@@ -149,10 +171,10 @@
 - **Actions**: Ran the existing MCU0.4.0 TonalSpot spec2025 generator once on E:, updated all49 roles per theme, added explicit green success and amber warning tokens independent of brand, retained generated red error, corrected brand/app-mark/OpenGraph references and provenance.
 - **Verification**: 22 base pairs remeasured across five states (110 measurements), plus40 explicit semantic-state measurements. Text minimum4.54:1; boundary minimum3.41:1. Explicit per-state alpha overrides prevent failing tint combinations; ripple and state layers may not stack. Generator, document checker and whitespace check exit0. No rendered UI or app test/build claim.
 - **Files**: docs/M3_SPEC.md and mandatory logs only. No UI/API/DB/worker/package changes.
-- **Handoff**: Kiro can apply the new values and §2.2 overrides together; screenshot/DOM verification remains Stage1 work.
+- **Handoff**: Kiro can apply the new values and Â§2.2 overrides together; screenshot/DOM verification remains Stage1 work.
 
 
-### [2026-11-18 17:55] [Atlas / Redesign Stage 0 — specification]
+### [2026-11-18 17:55] [Atlas / Redesign Stage 0 â€” specification]
 - **Goal**: Freeze a fully specified Material 3 Expressive UI before implementation.
 - **Actions**: Read impeccable, hallmark, taste-skill and better-icons; inspect incumbent UI and frozen API contracts; read rendered official M3 color, shape, typography and motion guidance. Created feat/redesign-v2 from feat/print-pipeline. Generated light/dark tokens once with official Material Color Utilities 0.4.0 outside the app on E:.
 - **Files**: docs/M3_SPEC.md and mandatory activity/decision/changelog documentation only. No API, DB, worker or UI implementation edits.
@@ -199,7 +221,7 @@
   - Authored comprehensive design direction in `docs/DESIGN_DIRECTION.md` establishing color palette (Deep Navy, Slate Gray, Warm Amber accents), typography hierarchy, spacing rhythm, and clear component affordances.
   - Overhauled styling tokens and base styles in `src/app/globals.css` and `tailwind.config.ts`.
   - Redesigned all public routes (`/`, `/order`, `/order-success`, `/track`, `/queue`) and administrative views (`/admin`, `/admin/login`).
-  - Added live pricing estimation calculator on `/order` (Rp500 B/W, Rp750 color per page × copies) labeled as estimated pending verification.
+  - Added live pricing estimation calculator on `/order` (Rp500 B/W, Rp750 color per page Ã— copies) labeled as estimated pending verification.
   - Validated contrast ratios exceeding 4.5:1 for body copy and 3.0:1 for large text across light and dark themes.
 - **Files Modified/Created**: `docs/DESIGN_DIRECTION.md`, `src/app/globals.css`, `tailwind.config.ts`, `src/app/**/page.tsx`, `src/components/**`.
 - **Verification**: `bun run build` (exit 0), visual inspection of rendered layout at 375px and 1280px.
@@ -285,8 +307,8 @@
 - **Files Modified**: AGENTS.md, logs/README.md, logs/ACTIVITY_LOG.md, logs/DECISION_LOG.md, logs/CHANGELOG.md.
 - **Verification**: Git status verified.
 
-## 2026-11-18 — M3 Expressive Redesign (Stages 0–5)
-- **Stage 0–1**: Defined `docs/M3_SPEC.md`, blue `#1E5AA8` palette, `copy.ts` + `COPY_MANIFEST.json`, and `check-copy` / `check-tokens` gates.
+## 2026-11-18 â€” M3 Expressive Redesign (Stages 0â€“5)
+- **Stage 0â€“1**: Defined `docs/M3_SPEC.md`, blue `#1E5AA8` palette, `copy.ts` + `COPY_MANIFEST.json`, and `check-copy` / `check-tokens` gates.
 - **Stage 2**: Implemented M3 shell (`AppShell`, rail/drawer, bottom nav, `CreateOrderFab` bottom-right).
 - **Stage 3**: Redesigned `/`, `/order` (3-step wizard), `/order-success`, `/track`, `/queue`; fixed order submit (`Idempotency-Key`, `csrfToken`, `orderId`), `pickupCode` mapping, and `Sudah diserahkan` / `Dibatalkan` status copy.
 - **Stage 4**: Redesigned `/admin/login` and `/admin` (`Meja layanan`, `Tanggal rekap`, `#worker-select`, `M3ResponsiveDialog` confirmation modals & `Rincian pesanan` with human Indonesian event labels, `NEXT_PUBLIC_ARSC_SIMULATION` disclosure).
@@ -320,13 +342,13 @@
 - 2026-11-26: Fixed the public queue to count current ready/claimed/submitted print jobs for approved orders. Staging API verified 2 -> 0 with pending verification and reconciliation records preserved. CUPS reported no live jobs and job 10 in history. Reconciliation still requires physical confirmation.
 
 ### [2026-11-26 17:34 +07:00 WIB] [Reno / Reset staging dan E2E fisik ulang]
-- **Tujuan**: Kosongkan staging lokal untuk pengujian manual pengguna dan jalankan lagi alur guest → admin → worker → Epson.
+- **Tujuan**: Kosongkan staging lokal untuk pengujian manual pengguna dan jalankan lagi alur guest â†’ admin â†’ worker â†’ Epson.
 - **Reset**: `supabase db reset --workdir E:\OpenBot\Tools\arsc-printing-staging --no-seed --yes` menargetkan `127.0.0.1:18492` saja dan menerapkan migrasi lokal. Setelah E2E, verifikasi count: orders 0, print_jobs 0, print_job_events 0, print_workers 0, user_roles 0, auth.users 0, dan objek bucket `arsc_printing_documents` 0.
 - **E2E fisik**: PDF sintetik tiga halaman A4 dibuat, diunggah bersama bukti PNG, order dibuat sebagai guest, file privat diuji dengan/ tanpa admin, pembayaran diverifikasi dan order disetujui oleh admin sintetis, worker Node pada `t530-arsc` mengirim ke Epson. E2E fisik lulus 1/1 dalam 71 detik; `backend_completed` tercatat untuk CUPS job `ARSC_L3210-12`.
 - **Pemulihan timeout**: Percobaan awal membuat `ARSC_L3210-11`; timeout Bun 5 detik memotong test runner sebelum callback selesai. CUPS kemudian melaporkan job 11 selesai. Timeout fisik kini 180 detik; worker state fisik memakai folder UUID terpisah dan hanya dihapus setelah runner sukses. Job 12 menyelesaikan E2E utuh. Kedua job tercatat selesai; potensi dua eksemplar tiga halaman dilaporkan agar lembar dapat diperiksa.
 - **Sesudah tes**: Epson `ARSC_L3210` idle; `lpstat -W not-completed` kosong; `/api/queue` count 0 dan estimasi 0 menit. Riwayat CUPS selesai dipertahankan. PDF pembanding ada di `E:\OpenBot\Shared\arsc-printing-e2e-physical-2026-11-26-reset.pdf` (3 halaman A4; SHA-256 dicantumkan di laporan Markdown).
 - **Batas**: CUPS `completed-successfully` bukan bukti visual tinta/margin/kelengkapan lembar. Pembayaran dan identitas sintetis. Semua tetap lokal; tidak menyentuh Cloud/Vercel/produksi, tidak commit/push.
-### [2026-11-30 WIB] Final backend checks — verified-member direct-print staging
+### [2026-11-30 WIB] Final backend checks â€” verified-member direct-print staging
 - **Checks**: `bun run typecheck`, `bun run lint`, and `bun run test` passed. Unit suite: 36 pass, 4 opt-in Supabase integrations skipped; worker/CUPS suite: 14 pass.
 - **Staging**: The separately invoked live integration against `arsc-test` passed with real Auth, PostgREST/DB, private Storage, Next API, and Node worker. Worker used the fake printer adapter. Only synthetic orders/accounts were created; test-owned fixtures were cleaned and the pre-existing staging order preserved.
 - **Production**: Read-only preflight is documented in `docs/sql/20261130_production_readonly_preflight.md`. No production SQL, deployment, commit, or push was performed.
@@ -343,3 +365,5 @@
 - **Aksi**: Memperbaiki kontras tombol masuk `/member`, mendeploy ulang Vercel Preview (`arsc-printing-giivnrwe4-arsc2526.vercel.app`), dan menjalankan uji browser nyata terhadap `arsc-test` (halaman `/`, `/admin/login` desktop/mobile tanpa sidebar, login anggota `/member`, unggah PDF 10 halaman 2-up di `/order`, pengiriman pesanan anggota ke antrean, serta `/admin` pasca-login desktop/mobile). Pesanan uji sintetis dibersihkan setelah pengujian.
 - **Rilis Git**: Atas persetujuan eksplisit pemilik, seluruh perubahan `feat/redesign-v2` (selain `supabase/.temp/`) dikomit, di-push, dan di-merge ke `main`.
 - **Batas**: Cetak fisik di `t530-arsc` belum dijalankan karena printer dimatikan sementara oleh pemilik.
+
+

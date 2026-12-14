@@ -1,5 +1,5 @@
 import {Worker} from 'node:worker_threads'
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 import {z} from 'zod'
 import {JobError,readBoundedBody,localDb,storageBucket} from './api-security'
 import {countPrintSheets,printSheetRate,type PrintLayout} from './print-pricing'
@@ -8,9 +8,25 @@ export function canonicalPath(id:string,kind:FileKind,path:string){
  if(!z.string().uuid().safeParse(id).success||!['document','proof'].includes(kind)||!new RegExp('^orders/'+id+'/'+kind+'/[a-zA-Z0-9_.-]+$').test(path)||path.includes('..'))throw new JobError('INVALID_INPUT',400)
  return path
 }
+export function sanitizeFileName(name:string){
+ return Array.from(name).filter(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127).join('').slice(0,128)
+}
+export function canUploadToOrder(order:{status:string;member_id?:string|null},kind:FileKind){
+ if(kind==='document')return order.status==='pending_verification'
+ return order.status==='pending_verification'||(Boolean(order.member_id)&&['queued','delivered'].includes(order.status))
+}
 export function computePrice(pages:number,copies:number,color:'bw'|'color',layout:PrintLayout='1-up'){
  if(!Number.isInteger(pages)||!Number.isInteger(copies)||pages<1||pages>500||copies<1||copies>100||pages*copies>1000||!['bw','color'].includes(color))throw new JobError('INVALID_INPUT',400)
  return countPrintSheets(pages,copies,layout)*printSheetRate(color)
+}
+export function estimatePrintTime(pages:number,copies:number,color:'bw'|'color',layout:PrintLayout='1-up'){
+ if(!Number.isInteger(pages)||!Number.isInteger(copies)||pages<1||pages>500||copies<1||copies>100||pages*copies>1000||!['bw','color'].includes(color))throw new JobError('INVALID_INPUT',400)
+ return countPrintSheets(pages,copies,layout)*(color==='color'?3:2)
+}
+export function presignUploadPath(orderId:string,kind:FileKind,mime:string){
+ const ext=kind==='document'?(mime==='application/pdf'?'.pdf':''):(mime==='image/png'?'.png':mime==='image/jpeg'?'.jpg':'')
+ if(!ext)throw new JobError('FILE_INVALID',400)
+ return canonicalPath(orderId,kind,'orders/'+orderId+'/'+kind+'/'+randomUUID()+ext)
 }
 // Isolate untrusted parsers with a deadline and V8 heap budget. No shell/remote code.
 const parserCode=`const {parentPort,workerData}=require('node:worker_threads');

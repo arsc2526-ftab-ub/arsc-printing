@@ -41,12 +41,46 @@ export function validateEvent(input: unknown) {
   if (!parsed.success) throw new JobError('INVALID_INPUT', 400)
   return parsed.data
 }
+export const adminActionSchema = z.object({
+  action: z.enum(['verify_payment','reject_payment','approve','cancel','deliver','review_legacy','reconcile','reprint']),
+  expectedVersion: z.number().int().nonnegative(),
+  workerId: z.string().uuid().optional(),
+  printerKey: safeId.optional(),
+  resolution: z.literal('backend_completed').optional(),
+  reasonCode: z.literal('OPERATOR_VERIFIED').optional(),
+  backendJobId: safeId.optional(),
+  acknowledgeDuplicateRisk: z.boolean().optional(),
+  reason: z.string().trim().max(300).optional(),
+}).strict()
+const STRIPPED_ORDER_KEYS = [
+  'file_path',
+  'payment_proof_path',
+  'file_url',
+  'payment_proof_url',
+  'creation_key',
+  'capability_hash',
+  'request_hash',
+] as const
+export function sanitizeAdminResult<T>(value: T): T {
+  if (!value || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  if (!record.order || typeof record.order !== 'object' || Array.isArray(record.order)) return value
+  const order = { ...(record.order as Record<string, unknown>) }
+  for (const key of STRIPPED_ORDER_KEYS) delete order[key]
+  return { ...record, order } as T
+}
 const rpcErrors: Record<string,number> = {NOT_FOUND:404,FORBIDDEN:403,INVALID_INPUT:400,DOCUMENT_DELETED:410,
   STALE_VERSION:409,STALE_CLAIM:409,INVALID_TRANSITION:409,IDEMPOTENCY_CONFLICT:409,PAYMENT_NOT_VERIFIED:409,
   DOCUMENT_NOT_READY:409,LEGACY_REVIEW_REQUIRED:409,NO_WORKER:503}
 export async function rpc(db: ReturnType<typeof localDb>, name: string, args: Record<string, unknown>) {
   const {data,error} = await db.rpc(name,args)
-  if (error) { const code = Object.keys(rpcErrors).find(k => error.message === k); throw new JobError(code ?? 'INTERNAL_ERROR',code ? rpcErrors[code] : 500) }
+  if (error) {
+    const message = String(error.message ?? '')
+    const code = Object.keys(rpcErrors).find(k => message === k || message.includes(k))
+    if (code) throw new JobError(code, rpcErrors[code])
+    const isTransient = String(error.code ?? '').startsWith('PGRST') || /fetch failed|timeout|network|connect/i.test(message)
+    throw new JobError(isTransient ? 'LOCAL_BACKEND_UNAVAILABLE' : 'INTERNAL_ERROR', isTransient ? 503 : 500)
+  }
   return data
 }
 export async function claimJob(request: Request) {
@@ -78,20 +112,17 @@ export async function jobDocument(request: Request, id: string) {
 }
 export async function adminAction(request: Request, id: string) {
   const {db,user} = await adminAuth(request)
-  const parsed = z.object({action:z.enum(['verify_payment','reject_payment','approve','cancel','deliver','review_legacy','reconcile','reprint']),
-    expectedVersion:z.number().int().nonnegative(),workerId:z.string().uuid().optional(),printerKey:safeId.optional(),
-    resolution:z.literal('backend_completed').optional(),reasonCode:z.literal('OPERATOR_VERIFIED').optional(),backendJobId:safeId.optional(),
-    acknowledgeDuplicateRisk:z.boolean().optional()}).strict().safeParse(await readJson(request))
+  const parsed = adminActionSchema.safeParse(await readJson(request))
   if (!z.string().uuid().safeParse(id).success || !parsed.success) throw new JobError('INVALID_INPUT',400)
   if(['verify_payment','reject_payment','deliver'].includes(parsed.data.action)){
     const {data:order,error}=await db.from('orders').select('member_id,member_auto_print').eq('id',id).maybeSingle()
     if(error)throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
     if(order?.member_id&&order.member_auto_print&&parsed.data.action==='deliver'){
-      return json(await rpc(db,'member_admin_deliver_action',{p_admin:user.id,p_order:id,p_expected:parsed.data.expectedVersion}))
+      return json(sanitizeAdminResult(await rpc(db,'member_admin_deliver_action',{p_admin:user.id,p_order:id,p_expected:parsed.data.expectedVersion})))
     }
     if(order?.member_id&&order.member_auto_print){
-      return json(await rpc(db,'member_admin_payment_action',{p_admin:user.id,p_order:id,p_action:parsed.data.action,p_expected:parsed.data.expectedVersion}))
+      return json(sanitizeAdminResult(await rpc(db,'member_admin_payment_action',{p_admin:user.id,p_order:id,p_action:parsed.data.action,p_expected:parsed.data.expectedVersion})))
     }
   }
-  return json(await rpc(db,'admin_print_action',{p_admin:user.id,p_order:id,p_action:parsed.data}))
+  return json(sanitizeAdminResult(await rpc(db,'admin_print_action',{p_admin:user.id,p_order:id,p_action:parsed.data})))
 }

@@ -21,6 +21,12 @@ import { CupsPrinterAdapter } from './cups-printer.mjs';
  * - Max 3 transport retries with backoff; NO retry on 401/403/409
  * - Strict secret/URL/header redaction in logs
  */
+export function nextPollDelayMs(consecutiveFailures = 0, { baseMs = 2500, maxMs = 30000 } = {}) {
+  if (!Number.isFinite(consecutiveFailures) || consecutiveFailures <= 0) return baseMs;
+  const factor = Math.pow(2, Math.min(consecutiveFailures, 6));
+  return Math.min(maxMs, baseMs * factor);
+}
+
 export class PrintWorker {
   constructor(config = {}) {
     this.workerId = config.workerId || `worker-${crypto.randomUUID()}`;
@@ -38,6 +44,7 @@ export class PrintWorker {
     this.state = new WorkerState(this.stateDir);
     this.heartbeatIntervalMs = config.heartbeatIntervalMs || 20000;
     this.maxTransportRetries = config.maxTransportRetries ?? 3;
+    this.requestTimeoutMs = config.requestTimeoutMs ?? 15000;
     this.maxFileSizeBytes = config.maxFileSizeBytes || 10 * 1024 * 1024; // 10MiB cap per contract
     this.allowedOrigins = config.allowedOrigins || [new URL(this.apiBaseUrl).origin];
     this.signedStorageOrigin = config.signedStorageOrigin || this.allowedOrigins[0];
@@ -99,7 +106,7 @@ export class PrintWorker {
           ...(options.headers || {})
         };
 
-        const res = await fetch(url, { ...options, headers });
+        const res = await fetch(url, { ...options, headers, signal: options.signal ?? AbortSignal.timeout(this.requestTimeoutMs) });
 
         if (res.status === 401 || res.status === 403) {
           this.log('error', `Authentication error status ${res.status}. Halting retry.`);
@@ -252,7 +259,7 @@ export class PrintWorker {
 
     const parsedDownloadUrl = new URL(targetDownloadUrl);
     const downloadUrl = new URL(`${parsedDownloadUrl.pathname}${parsedDownloadUrl.search}`, this.storageOrigin);
-    const downloadRes = await fetch(downloadUrl, { redirect: 'error' });
+    const downloadRes = await fetch(downloadUrl, { redirect: 'error', signal: AbortSignal.timeout(this.requestTimeoutMs) });
     if (!downloadRes.ok) {
       const err = new Error(`Storage download failed with HTTP ${downloadRes.status}`);
       err.code = 'DOWNLOAD_FAILED';
@@ -403,7 +410,7 @@ export class PrintWorker {
 
       // Phase 7: Backend completed callback
       try {
-        await this.printer.waitForCompletion?.(receipt.backendJobId);
+        await this.printer.waitForCompletion?.(receipt.backendJobId, { options: job.options });
         await this.sendEvent(job, 'backend_completed', {
           backendJobId: receipt.backendJobId
         });
@@ -454,22 +461,25 @@ export class PrintWorker {
         this.state.removeJournal(record.jobId);
         recoveryResults.push({ jobId: record.jobId, action: 'discarded_claim' });
       } else if (record.stage === 'submit_intent' || record.stage === 'submitted') {
-        // Touched boundary! Check if receipt exists
+        // Touched boundary! Check if receipt exists; keep journal if network is still down.
         const hasReceipt = this.printer.hasReceipt(record.jobId);
-        if (hasReceipt) {
-          const receipt = this.printer.getReceipt(record.jobId);
-          await this.sendEvent({ ...record, id: record.jobId }, 'uncertain', {
-            errorCode: 'WORKER_RESTART',
-            backendJobId: receipt.backendJobId,
-            receipt
-          }).catch(() => {});
-        } else {
-          await this.sendEvent({ ...record, id: record.jobId }, 'uncertain', {
-            errorCode: 'WORKER_RESTART'
-          }).catch(() => {});
+        const receipt = hasReceipt ? this.printer.getReceipt(record.jobId) : null;
+        const payload = receipt
+          ? { errorCode: 'WORKER_RESTART', backendJobId: receipt.backendJobId, receipt }
+          : { errorCode: 'WORKER_RESTART' };
+        try {
+          await this.sendEvent({ ...record, id: record.jobId }, 'uncertain', payload);
+          this.state.removeJournal(record.jobId);
+          recoveryResults.push({ jobId: record.jobId, action: 'reconciled' });
+        } catch (err) {
+          if (err && [400, 404, 409, 410].includes(err.status)) {
+            this.state.removeJournal(record.jobId);
+            recoveryResults.push({ jobId: record.jobId, action: 'reconciled' });
+          } else {
+            this.log('warn', `Deferring recovery for job ${record.jobId} until API is reachable: ${err?.message || 'network error'}`);
+            recoveryResults.push({ jobId: record.jobId, action: 'deferred_network' });
+          }
         }
-        this.state.removeJournal(record.jobId);
-        recoveryResults.push({ jobId: record.jobId, action: 'reconciled' });
       }
     }
     return recoveryResults;

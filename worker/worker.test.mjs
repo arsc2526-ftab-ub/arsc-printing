@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { PrintWorker } from './main.mjs';
+import { PrintWorker, nextPollDelayMs } from './main.mjs';
 import { WorkerState } from './state.mjs';
 import { FakePrinterAdapter } from './fake-printer.mjs';
 
@@ -576,5 +576,54 @@ test('9. Every event uses UUID and only protocol v1 fields', async () => {
     assert.ok(Object.keys(body).every(key => allowed.has(key)));
     assert.equal(body.receipt, undefined);
     assert.equal(body.errorMessage, undefined);
+  }
+});
+
+test('10. Stale lock from hard power-off recovers cleanly and network outage defers recovery without losing journal', async () => {
+  const dir = fs.mkdtempSync(path.join(process.cwd(), '.test-worker-env-'));
+  try {
+    const state = new WorkerState(path.join(dir, 'state'));
+    // Simulate stale lock left by dead PID after power loss
+    fs.writeFileSync(state.getLockPath(), JSON.stringify({ workerId: 'dead-worker', pid: 999999, timestamp: Date.now() - 120000 }));
+    assert.equal(state.acquireLock('alive-worker'), true);
+    // Live lock still prevents duplicate process
+    assert.equal(state.acquireLock('second-worker'), false);
+    state.releaseLock();
+
+    // Verify bounded exponential backoff for network outages
+    assert.equal(nextPollDelayMs(0), 2500);
+    assert.equal(nextPollDelayMs(1), 5000);
+    assert.equal(nextPollDelayMs(2), 10000);
+    assert.equal(nextPollDelayMs(10), 30000);
+
+    // Deferred recovery preserves post-submit journal while API is down (503)
+    const jobId = crypto.randomUUID();
+    const { server, port } = await createMockServer({
+      [`POST /api/worker/jobs/${jobId}/events`]: (_req, res) => {
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'LOCAL_BACKEND_UNAVAILABLE' } }));
+      }
+    });
+    try {
+      const worker = new PrintWorker({
+        workerId: crypto.randomUUID(),
+        workerSecret: crypto.randomBytes(32).toString('hex'),
+        apiBaseUrl: `http://127.0.0.1:${port}`,
+        stateDir: path.join(dir, 'state2'),
+        tempDir: path.join(dir, 'temp2'),
+        maxTransportRetries: 0,
+        requestTimeoutMs: 3000,
+      });
+      worker.state.writeJournalAtomic(jobId, {
+        jobId, stage: 'submit_intent', version: 2, generation: 1, claimToken: 'a'.repeat(64)
+      });
+      const res = await worker.recoverOnStartup();
+      assert.deepEqual(res, [{ jobId, action: 'deferred_network' }]);
+      assert.equal(worker.state.listUnfinishedJournals().length, 1);
+    } finally {
+      server.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -38,7 +38,7 @@ test('Receipt event labels map technical keys to human Indonesian and fallback s
   expect(formatReceiptEvent('claim')).toBe('Diambil perangkat cetak');
   expect(formatReceiptEvent('submission_started')).toBe('Mulai dikirim ke printer');
   expect(formatReceiptEvent('submitted')).toBe('Terkirim ke printer');
-  expect(formatReceiptEvent('backend_completed')).toBe('Selesai di printer (simulasi)');
+  expect(formatReceiptEvent('backend_completed')).toBe('Selesai di perangkat (perlu pemeriksaan hasil)');
   expect(formatReceiptEvent('deliver')).toBe('Diserahkan');
   expect(formatReceiptEvent('failed')).toBe('Gagal dicetak');
   expect(formatReceiptEvent('needs_reconciliation')).toBe('Perlu diperiksa petugas');

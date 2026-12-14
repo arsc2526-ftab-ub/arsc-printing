@@ -37,7 +37,7 @@ export async function POST(request:Request){
    const {data,error}=await db.from('orders').insert({...input,id:randomUUID(),file_name:'',member_id:memberId,status:'pending_verification',
     payment_status:'pending',file_deleted:false,payment_proof_deleted:false,capability_hash:sha256(token),
     creation_key:key,request_hash:requestHash,amount_due:0,estimated_time:0}).select('id,status,request_hash,pickup_code,member_id').single()
-   if(error?.message==='PICKUP_CAPACITY')throw new JobError('PICKUP_CAPACITY',503)
+   if(error?.message?.includes('PICKUP_CAPACITY'))throw new JobError('PICKUP_CAPACITY',503)
    if(error&&error.code!=='23505')throw new JobError('LOCAL_BACKEND_UNAVAILABLE',503)
    order=data
    if(!order){const retry=await db.from('orders').select('id,status,request_hash,pickup_code,member_id').eq('creation_key',key).maybeSingle();order=retry.data}

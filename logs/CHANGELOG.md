@@ -1,9 +1,22 @@
-# Changelog
+﻿# Changelog
 
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+
+### Added (2026-12-14 — Full Audit & Remediation)
+- Full evidence-based audit report in `docs/FULL_AUDIT_2026-12-13.md`.
+- Additive manual SQL draft `docs/sql/202612140001_printing_audit_fixes.sql` & preflight `docs/sql/202612140001_printing_audit_fixes_preflight.sql` for `queued` state machine completeness and `REVOKE SELECT` hardening.
+- Private signed upload URL endpoint `POST /api/upload/presign` and server-verified JSON finalization in `POST /api/upload` to bypass Vercel's 4.5 MB body limit safely.
+- Real tab navigation (`Pesanan` / `Rekap` / `Perangkat`), honest worker registration panel, `reconcile` dialog, and 15s polling in `/admin`.
+- Authenticated `GET` support (`CRON_SECRET`) for `/api/cleanup` & `/api/cleanup-orphans` plus `crons` schedule in `vercel.json`.
+
+### Fixed (2026-12-14 — Full Audit & Remediation)
+- Member direct-print submit flow on `/order` (no longer requires proof upload), member tracking on `/order-success` & `/track` (`Authorization: Bearer` + UUID links from `/member`), member order cancellation, and `/api/queue` counting `queued` orders.
+- Admin actions `reject_payment` (optional `reason`), `reprint` (`acknowledgeDuplicateRisk: true`, removed `'fake'` fallback), `deliver` for `queued` orders, `Keluar` button (`signOut()`), and unified `TopAppBar`/`AdminShell` layout without header gap or public footer.
+- Removed hardcoded `admin123` demo login fallback, enabled `/admin` middleware guard in non-local mode, hardened `assertOrigin` (no `VERCEL_URL` fallback), rejected unsupported `scale_mode: 'fill'`, and increased CUPS completion timeout dynamically.
+- Migrated `/not-found` and 16 `/admin` icons to M3 Expressive + Phosphor duotone, fixed honest `backend_completed` copy/badge & `cancelled` UI state, archived legacy `public.*` migrations out of `supabase/migrations/`, ignored `supabase/.temp/`, and deleted dead v1 components + `public/qris-ade.jpg`.
 
 ### Added
 - Verified ARSC member identity, account-scoped order history, direct job enqueue with payment still pending, and isolated staging E2E coverage. Guest proof/payment/operator approval gate is preserved.
@@ -33,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - 2026-11-29: Add an inactive systemd template for the Brother worker and require explicit driver options.
 - Local CUPS service runner and opt-in Epson E2E test. Physical workers wait for CUPS completion before reporting a completed backend job.
 - Physical printer operational runbook for Epson L3210 and Brother DCP-T220, including staging acceptance by role.
-- Canonical repository handoff in `docs/AI_HANDOFF_COMPLETE_CONTEXT.md` on `feat/redesign-v2` and entry-point pointer in `AGENTS.md §0` (recording `[DEC-019]` shared Supabase Cloud audit & manual QRIS scope).
+- Canonical repository handoff in `docs/AI_HANDOFF_COMPLETE_CONTEXT.md` on `feat/redesign-v2` and entry-point pointer in `AGENTS.md Â§0` (recording `[DEC-019]` shared Supabase Cloud audit & manual QRIS scope).
 - Stage0 redesign specification in docs/M3_SPEC.md: generated M3 light/dark tokens, complete component state contracts, responsive page wireframes, motion and final Indonesian copy. This is a review document; the redesign is not implemented yet.
 - Phase 4b & 5 Features: Human-friendly 4-character pickup codes (`ARSC-XXXX`), customer self-cancellation with concurrency version locking, administrative search (`q`), status filtering, Asia/Jakarta daily summary metrics, worker management list, and print receipt viewer dialog.
 - Phase 4a Visual Redesign: Authentic campus print-service aesthetic adhering to `docs/DESIGN_DIRECTION.md`, WCAG AA contrast compliance, live pricing estimator, and mobile-first responsive 1-column layouts at 375px.
@@ -69,4 +82,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 - Contact links now use WhatsApp only; admin navigation hides on operator login and marks the active dashboard section.
 - Refined operator login and QRIS actions with the M3 token system and duotone icon language.
+
 

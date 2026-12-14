@@ -37,6 +37,8 @@ export function TopAppBar() {
     else setTheme('light');
   };
 
+  const isAdminRoute = pathname?.startsWith('/admin') ?? false;
+
   const navLinks = [
     { href: '/', label: COPY_UI.navHome },
     { href: '/track', label: 'Lacak pesanan' },
@@ -46,12 +48,18 @@ export function TopAppBar() {
   return (
     <header
       className={`sticky top-0 z-30 w-full transition-[height,background-color,box-shadow] duration-150 ${
-        scrolled
-          ? 'h-16 bg-[var(--md-sys-color-surface-container)] shadow-elevation-2'
-          : 'h-16 md:h-20 bg-[var(--md-sys-color-surface)]'
+        isAdminRoute
+          ? 'h-16 bg-[var(--md-sys-color-surface-container)] border-b border-[var(--md-sys-color-outline-variant)]/40'
+          : scrolled
+            ? 'h-16 bg-[var(--md-sys-color-surface-container)] shadow-elevation-2'
+            : 'h-16 md:h-20 bg-[var(--md-sys-color-surface)] border-b border-[var(--md-sys-color-outline-variant)]/25'
       }`}
     >
-      <div className="max-w-[1200px] mx-auto h-full px-4 md:px-8 flex items-center justify-between gap-space4">
+      <div
+        className={`${
+          isAdminRoute ? 'w-full px-4 md:px-6' : 'max-w-[1200px] mx-auto px-4 md:px-8'
+        } h-full flex items-center justify-between gap-space4`}
+      >
         <Link
           href="/"
           className="flex items-center gap-space3 min-h-[48px] text-[var(--md-sys-color-on-surface)]"
